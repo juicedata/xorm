@@ -327,40 +327,40 @@ func TestBuildColumnSyncDecisionCommentOnlyDialectSyncsEquivalentPair(t *testing
 }
 
 // TestApplyColumnSyncDecisionWarnMessageFormats is a regression guard for
-// v1's inconsistent Warnf format strings: the text-from-varchar warning
-// ends with a trailing newline, while the general type-mismatch warning
-// does not. Both actions must keep their exact original format string.
+// v1's inconsistent warning texts: the text-from-varchar warning ends with a
+// trailing newline, while the general type-mismatch warning does not. Both
+// actions must keep their exact original text.
 func TestApplyColumnSyncDecisionWarnMessageFormats(t *testing.T) {
 	engine := newTestEngine(t)
-	logger := &recordingSyncLogger{}
-	engine.logger = logger
 	session := engine.NewSession()
 	defer session.Close()
 
 	comparison := typeDiffersComparison("VARCHAR(100)", "VARCHAR(50)", 100, 50)
 
-	textFromVarcharDecision := columnSyncDecision{typeAction: columnTypeSyncActionWarnTextFromVarchar}
-	if err := applyColumnSyncDecision(session, "tbl", "tbl", comparison, textFromVarcharDecision); err != nil {
+	textFromVarchar, err := applyColumnSyncDecision(session, "tbl", "tbl", comparison, columnSyncDecision{typeAction: columnTypeSyncActionWarnTextFromVarchar})
+	if err != nil {
+		t.Fatalf("applyColumnSyncDecision() error = %v", err)
+	}
+	generic, err := applyColumnSyncDecision(session, "tbl", "tbl", comparison, columnSyncDecision{typeAction: columnTypeSyncActionWarn})
+	if err != nil {
 		t.Fatalf("applyColumnSyncDecision() error = %v", err)
 	}
 
-	genericWarnDecision := columnSyncDecision{typeAction: columnTypeSyncActionWarn}
-	if err := applyColumnSyncDecision(session, "tbl", "tbl", comparison, genericWarnDecision); err != nil {
-		t.Fatalf("applyColumnSyncDecision() error = %v", err)
+	if len(textFromVarchar) != 1 || len(generic) != 1 {
+		t.Fatalf("warnings = %d and %d, want 1 and 1", len(textFromVarchar), len(generic))
 	}
 
-	if len(logger.warnfFormats) != 2 {
-		t.Fatalf("len(logger.warnfFormats) = %d, want 2", len(logger.warnfFormats))
+	wantTextFromVarchar := "Table tbl column " + comparison.Expected.Name + " db type is VARCHAR(50), struct type is VARCHAR(100)\n"
+	if textFromVarchar[0].Message != wantTextFromVarchar {
+		t.Fatalf("text-from-varchar message = %q, want %q", textFromVarchar[0].Message, wantTextFromVarchar)
 	}
-
-	wantTextFromVarchar := "Table %s column %s db type is %s, struct type is %s\n"
-	if logger.warnfFormats[0] != wantTextFromVarchar {
-		t.Fatalf("text-from-varchar warn format = %q, want %q", logger.warnfFormats[0], wantTextFromVarchar)
+	wantGeneric := "Table tbl column " + comparison.Expected.Name + " db type is VARCHAR(50), struct type is VARCHAR(100)"
+	if generic[0].Message != wantGeneric {
+		t.Fatalf("generic message = %q, want %q", generic[0].Message, wantGeneric)
 	}
-
-	wantGeneric := "Table %s column %s db type is %s, struct type is %s"
-	if logger.warnfFormats[1] != wantGeneric {
-		t.Fatalf("generic warn format = %q, want %q", logger.warnfFormats[1], wantGeneric)
+	if generic[0].Kind != SyncWarningColumnTypeMismatch || generic[0].Object != SyncWarningObjectColumn ||
+		generic[0].Name != comparison.Expected.Name || generic[0].Table != "tbl" {
+		t.Fatalf("unexpected structured fields: %+v", generic[0])
 	}
 }
 
@@ -445,7 +445,7 @@ func TestApplyColumnSyncDecisionBareVarcharRunsNoSQL(t *testing.T) {
 	}
 	decision := buildColumnSyncDecision(features, comparison)
 
-	if err := applyColumnSyncDecision(session, "tbl", "tbl", comparison, decision); err != nil {
+	if _, err := applyColumnSyncDecision(session, "tbl", "tbl", comparison, decision); err != nil {
 		t.Fatalf("applyColumnSyncDecision() error = %v", err)
 	}
 
@@ -472,7 +472,7 @@ func TestApplyColumnSyncDecisionVarcharShrinkRunsNoSQL(t *testing.T) {
 	comparison.Comment = dialects.ColumnCompareField{Status: dialects.ColumnCompareDifferent, Expected: "new", Actual: "old"}
 	decision := buildColumnSyncDecision(features, comparison)
 
-	if err := applyColumnSyncDecision(session, "tbl", "tbl", comparison, decision); err != nil {
+	if _, err := applyColumnSyncDecision(session, "tbl", "tbl", comparison, decision); err != nil {
 		t.Fatalf("applyColumnSyncDecision() error = %v", err)
 	}
 
@@ -518,7 +518,7 @@ func TestApplyColumnSyncDecisionKeepsWarningsWhenExecFails(t *testing.T) {
 		warnNullable: true,
 	}
 
-	execErr := applyColumnSyncDecision(session, "sync_exec_fail", "sync_exec_fail", comparison, decision)
+	warnings, execErr := applyColumnSyncDecision(session, "sync_exec_fail", "sync_exec_fail", comparison, decision)
 	if execErr == nil {
 		t.Fatalf("applyColumnSyncDecision() error = nil, want an error from the failing ALTER")
 	}
@@ -526,18 +526,24 @@ func TestApplyColumnSyncDecisionKeepsWarningsWhenExecFails(t *testing.T) {
 	if len(logger.infofFormats) != 1 {
 		t.Fatalf("len(logger.infofFormats) = %d, want 1 (the type-change announcement)", len(logger.infofFormats))
 	}
-	if len(logger.warnfFormats) != 2 {
-		t.Fatalf("len(logger.warnfFormats) = %d, want 2 (default and nullable)", len(logger.warnfFormats))
+	if len(warnings) != 2 {
+		t.Fatalf("len(warnings) = %d, want 2 (default and nullable), still returned alongside the error", len(warnings))
 	}
 
-	wantDefaultWarn := "Table %s Column %s db default is %s, struct default is %s"
-	if logger.warnfFormats[0] != wantDefaultWarn {
-		t.Fatalf("default warn format = %q, want %q", logger.warnfFormats[0], wantDefaultWarn)
+	if warnings[0].Kind != SyncWarningColumnDefaultMismatch || warnings[0].Expected != "1" || warnings[0].Actual != "2" {
+		t.Fatalf("unexpected default warning: %+v", warnings[0])
+	}
+	wantDefaultWarn := "Table sync_exec_fail Column col db default is 2, struct default is 1"
+	if warnings[0].Message != wantDefaultWarn {
+		t.Fatalf("default warn message = %q, want %q", warnings[0].Message, wantDefaultWarn)
 	}
 
-	wantNullableWarn := "Table %s Column %s db nullable is %v, struct nullable is %v"
-	if logger.warnfFormats[1] != wantNullableWarn {
-		t.Fatalf("nullable warn format = %q, want %q", logger.warnfFormats[1], wantNullableWarn)
+	if warnings[1].Kind != SyncWarningColumnNullableMismatch || warnings[1].Expected != "true" || warnings[1].Actual != "false" {
+		t.Fatalf("unexpected nullable warning: %+v", warnings[1])
+	}
+	wantNullableWarn := "Table sync_exec_fail Column col db nullable is false, struct nullable is true"
+	if warnings[1].Message != wantNullableWarn {
+		t.Fatalf("nullable warn message = %q, want %q", warnings[1].Message, wantNullableWarn)
 	}
 }
 
@@ -569,7 +575,7 @@ func TestApplyColumnSyncDecisionLogsWhenCommentSyncSkippedForTypeMismatch(t *tes
 	}
 	decision := buildColumnSyncDecision(features, comparison)
 
-	if err := applyColumnSyncDecision(session, "tbl", "tbl", comparison, decision); err != nil {
+	if _, err := applyColumnSyncDecision(session, "tbl", "tbl", comparison, decision); err != nil {
 		t.Fatalf("applyColumnSyncDecision() error = %v", err)
 	}
 
@@ -818,7 +824,7 @@ func TestApplyColumnSyncDecisionUsesCommentOnlyDDLWhenAvailable(t *testing.T) {
 	session := engine.NewSession()
 	defer session.Close()
 
-	if err := applyColumnSyncDecision(session, "tbl", "tbl", comparison, decision); err != nil {
+	if _, err := applyColumnSyncDecision(session, "tbl", "tbl", comparison, decision); err != nil {
 		t.Fatalf("applyColumnSyncDecision() error = %v", err)
 	}
 
@@ -909,7 +915,7 @@ func TestApplyColumnSyncDecisionFailsLoudlyWhenCommentOnlyDialectMismatch(t *tes
 	session := engine.NewSession()
 	defer session.Close()
 
-	err = applyColumnSyncDecision(session, "tbl", "tbl", comparison, decision)
+	_, err = applyColumnSyncDecision(session, "tbl", "tbl", comparison, decision)
 	if err == nil {
 		t.Fatalf("applyColumnSyncDecision() error = nil, want an error: the dialect does not implement dialects.ColumnCommentModifier")
 	}

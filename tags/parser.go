@@ -45,6 +45,10 @@ type Parser struct {
 	handlers     map[string]Handler
 	cacherMgr    *caches.Manager
 	tableCache   sync.Map // map[reflect.Type]*schemas.Table
+	// warningCache holds the warnings found while parsing each cached type.
+	// They are kept apart from schemas.Table so they are only reachable by
+	// the code that asked for them (Sync), not through TableInfo.
+	warningCache sync.Map // map[reflect.Type][]Warning
 }
 
 // NewParser creates a tag parser
@@ -89,17 +93,33 @@ func (parser *Parser) SetIdentifier(identifier string) {
 
 // ParseWithCache parse a struct with cache
 func (parser *Parser) ParseWithCache(v reflect.Value) (*schemas.Table, error) {
+	table, _, err := parser.ParseWithCacheAndWarnings(v)
+	return table, err
+}
+
+// ParseWithCacheAndWarnings is ParseWithCache that also returns the
+// non-fatal warnings found while parsing the struct's tags (such as a tag
+// that looks like an unrecognised SQL type name). The warnings are cached
+// with the table and are the same on every call.
+func (parser *Parser) ParseWithCacheAndWarnings(v reflect.Value) (*schemas.Table, []Warning, error) {
 	t := v.Type()
 	tableI, ok := parser.tableCache.Load(t)
 	if ok {
-		return tableI.(*schemas.Table), nil
+		var warnings []Warning
+		if w, ok := parser.warningCache.Load(t); ok {
+			warnings = w.([]Warning)
+		}
+		return tableI.(*schemas.Table), append([]Warning(nil), warnings...), nil
 	}
 
-	table, err := parser.Parse(v)
+	table, warnings, err := parser.parse(v)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
+	// Store the warnings first so a reader that finds the table also finds
+	// its warnings.
+	parser.warningCache.Store(t, warnings)
 	parser.tableCache.Store(t, table)
 
 	if parser.cacherMgr.GetDefaultCacher() != nil {
@@ -110,17 +130,19 @@ func (parser *Parser) ParseWithCache(v reflect.Value) (*schemas.Table, error) {
 		}
 	}
 
-	return table, nil
+	return table, append([]Warning(nil), warnings...), nil
 }
 
 // ClearCacheTable removes the database mapper of a type from the cache
 func (parser *Parser) ClearCacheTable(t reflect.Type) {
 	parser.tableCache.Delete(t)
+	parser.warningCache.Delete(t)
 }
 
 // ClearCaches removes all the cached table information parsed by structs
 func (parser *Parser) ClearCaches() {
 	parser.tableCache = sync.Map{}
+	parser.warningCache = sync.Map{}
 }
 
 func addIndex(indexName string, table *schemas.Table, col *schemas.Column, indexType int) {
@@ -186,7 +208,7 @@ func (parser *Parser) parseFieldWithNoTag(fieldIndex int, field reflect.StructFi
 	return col, nil
 }
 
-func (parser *Parser) parseFieldWithTags(table *schemas.Table, fieldIndex int, field reflect.StructField, fieldValue reflect.Value, tags []tag) (*schemas.Column, error) {
+func (parser *Parser) parseFieldWithTags(table *schemas.Table, fieldIndex int, field reflect.StructField, fieldValue reflect.Value, tags []tag) (*schemas.Column, []Warning, error) {
 	col := &schemas.Column{
 		FieldName:       field.Name,
 		FieldIndex:      []int{fieldIndex},
@@ -226,12 +248,18 @@ func (parser *Parser) parseFieldWithTags(table *schemas.Table, fieldIndex int, f
 
 		if h, ok := parser.handlers[ctx.tagUname]; ok {
 			if err := h(&ctx); err != nil {
-				return nil, err
+				// Keep what the handler found even when it ends the field
+				// early (extends returns ErrIgnoreField after moving the
+				// embedded struct's columns onto the table).
+				return nil, ctx.warnings, err
 			}
 		} else {
 			if strings.HasPrefix(ctx.tag.name, "'") && strings.HasSuffix(ctx.tag.name, "'") {
 				col.Name = ctx.tag.name[1 : len(ctx.tag.name)-1]
 			} else {
+				if looksLikeUnknownSQLType(ctx.tag.name, ctx.tag.params) {
+					ctx.warnings = append(ctx.warnings, unknownSQLTypeWarning(field.Name, ctx.tag))
+				}
 				col.Name = ctx.tag.name
 			}
 		}
@@ -258,7 +286,7 @@ func (parser *Parser) parseFieldWithTags(table *schemas.Table, fieldIndex int, f
 			var err error
 			col.SQLType, err = parser.getSQLTypeByType(field.Type)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 		}
 	}
@@ -287,12 +315,12 @@ func (parser *Parser) parseFieldWithTags(table *schemas.Table, fieldIndex int, f
 		addIndex(indexName, table, col, indexType)
 	}
 
-	return col, nil
+	return col, ctx.warnings, nil
 }
 
-func (parser *Parser) parseField(table *schemas.Table, fieldIndex int, field reflect.StructField, fieldValue reflect.Value) (*schemas.Column, error) {
+func (parser *Parser) parseField(table *schemas.Table, fieldIndex int, field reflect.StructField, fieldValue reflect.Value) (*schemas.Column, []Warning, error) {
 	if isNotTitle(field.Name) {
-		return nil, ErrIgnoreField
+		return nil, nil, ErrIgnoreField
 	}
 
 	var (
@@ -300,14 +328,15 @@ func (parser *Parser) parseField(table *schemas.Table, fieldIndex int, field ref
 		ormTagStr = strings.TrimSpace(tag.Get(parser.identifier))
 	)
 	if ormTagStr == "-" {
-		return nil, ErrIgnoreField
+		return nil, nil, ErrIgnoreField
 	}
 	if ormTagStr == "" {
-		return parser.parseFieldWithNoTag(fieldIndex, field, fieldValue)
+		col, err := parser.parseFieldWithNoTag(fieldIndex, field, fieldValue)
+		return col, nil, err
 	}
 	tags, err := splitTag(ormTagStr)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	return parser.parseFieldWithTags(table, fieldIndex, field, fieldValue, tags)
 }
@@ -321,26 +350,35 @@ func isNotTitle(n string) bool {
 
 // Parse parses a struct as a table information
 func (parser *Parser) Parse(v reflect.Value) (*schemas.Table, error) {
+	table, _, err := parser.parse(v)
+	return table, err
+}
+
+// parse is Parse that also returns the non-fatal warnings found in the
+// struct's tags.
+func (parser *Parser) parse(v reflect.Value) (*schemas.Table, []Warning, error) {
 	t := v.Type()
 	if t.Kind() == reflect.Ptr {
 		t = t.Elem()
 		v = v.Elem()
 	}
 	if t.Kind() != reflect.Struct {
-		return nil, ErrUnsupportedType
+		return nil, nil, ErrUnsupportedType
 	}
 
+	var warnings []Warning
 	table := schemas.NewEmptyTable()
 	table.Type = t
 	table.Name = names.GetTableName(parser.tableMapper, v)
 	table.Comment = names.GetTableComment(v)
 
 	for i := 0; i < t.NumField(); i++ {
-		col, err := parser.parseField(table, i, t.Field(i), v.Field(i))
+		col, fieldWarnings, err := parser.parseField(table, i, t.Field(i), v.Field(i))
+		warnings = append(warnings, fieldWarnings...)
 		if err == ErrIgnoreField {
 			continue
 		} else if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 
 		table.AddColumn(col)
@@ -353,7 +391,7 @@ func (parser *Parser) Parse(v reflect.Value) (*schemas.Table, error) {
 			for _, colName := range oldIndex.Cols {
 				col := table.GetColumn(colName)
 				if col == nil {
-					return nil, ErrUnsupportedType
+					return nil, nil, ErrUnsupportedType
 				}
 				delete(col.Indexes, index.Name)
 			}
@@ -362,7 +400,7 @@ func (parser *Parser) Parse(v reflect.Value) (*schemas.Table, error) {
 		for _, colName := range index.Cols {
 			col := table.GetColumn(colName)
 			if col == nil {
-				return nil, ErrUnsupportedType
+				return nil, nil, ErrUnsupportedType
 			}
 			col.Indexes[index.Name] = index.Type
 		}
@@ -378,13 +416,13 @@ func (parser *Parser) Parse(v reflect.Value) (*schemas.Table, error) {
 		} else {
 			col := table.GetColumn(collation.Column)
 			if col == nil {
-				return nil, ErrUnsupportedType
+				return nil, nil, ErrUnsupportedType
 			}
 			col.Collation = collation.Name // this may override definition in struct tag
 		}
 	}
 
-	return table, nil
+	return table, warnings, nil
 }
 
 func tableIndices(v reflect.Value) []*schemas.Index {

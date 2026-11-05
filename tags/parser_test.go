@@ -669,3 +669,193 @@ func TestParseWithJSONLongText(t *testing.T) {
 	assert.EqualValues(t, "JSONB", table.Columns()[0].SQLType.Name)
 	assert.EqualValues(t, true, table.Columns()[0].IsJSONB)
 }
+
+// TestParseWithUnknownSQLTypeLooksLikeTypo reproduces xorm/xorm#2596: a tag
+// token shaped like an SQL type with a length spec (NAME(digits[,digits]))
+// is still accepted as a column name override - that behavior must not
+// change - but parsing now also returns a warning for it.
+func TestParseWithUnknownSQLTypeLooksLikeTypo(t *testing.T) {
+	parser := NewParser(
+		"xorm",
+		dialects.QueryDialect("postgres"),
+		names.SnakeMapper{},
+		names.SnakeMapper{},
+		caches.NewManager(),
+	)
+
+	type StructWithTypoType struct {
+		Id   int32  `xorm:"pk autoincr"`
+		Name string `xorm:"VARCAHR(255)"`
+	}
+
+	table, parseWarnings, err := parser.parse(reflect.ValueOf(new(StructWithTypoType)))
+	assert.NoError(t, err)
+	assert.EqualValues(t, "VARCAHR", table.Columns()[1].Name)
+	assert.EqualValues(t, "VARCHAR", table.Columns()[1].SQLType.Name)
+	warnings := parseWarnings
+	if assert.Len(t, warnings, 1) {
+		assert.Equal(t, "VARCAHR(255)", warnings[0].Tag)
+		assert.Equal(t, "Name", warnings[0].Field)
+	}
+}
+
+// TestParseWithLegitimateLowercaseNameOverride pins that a plain lowercase
+// tag token is accepted as a column name override without a warning.
+func TestParseWithLegitimateLowercaseNameOverride(t *testing.T) {
+	parser := NewParser(
+		"xorm",
+		dialects.QueryDialect("postgres"),
+		names.SnakeMapper{},
+		names.SnakeMapper{},
+		caches.NewManager(),
+	)
+
+	type StructWithLowercaseOverride struct {
+		Value string `xorm:"myvalue"`
+	}
+
+	table, parseWarnings, err := parser.parse(reflect.ValueOf(new(StructWithLowercaseOverride)))
+	assert.NoError(t, err)
+	assert.EqualValues(t, "myvalue", table.Columns()[0].Name)
+	assert.Empty(t, parseWarnings)
+}
+
+// TestParseWithUppercaseNameOverrideNeverWarns pins that a bare all-uppercase
+// token is a plain column name override with no warning: only the
+// NAME(digits) shape is flagged, since a bare token cannot be told apart
+// from a real column name (xorm/xorm#2596).
+func TestParseWithUppercaseNameOverrideNeverWarns(t *testing.T) {
+	parser := NewParser(
+		"xorm",
+		dialects.QueryDialect("postgres"),
+		names.SnakeMapper{},
+		names.SnakeMapper{},
+		caches.NewManager(),
+	)
+
+	type StructWithUppercaseOverride struct {
+		Value string `xorm:"MYVALUE"`
+	}
+
+	table, parseWarnings, err := parser.parse(reflect.ValueOf(new(StructWithUppercaseOverride)))
+	assert.NoError(t, err)
+	assert.EqualValues(t, "MYVALUE", table.Columns()[0].Name)
+	assert.Empty(t, parseWarnings)
+}
+
+// TestParseWithQuotedNameOverrideNeverWarns pins that quoting a name
+// override, including one that would otherwise look like an unrecognised
+// SQL type, opts it out of the heuristic entirely - quoting is how a
+// caller states unambiguously that the token is a literal name.
+func TestParseWithQuotedNameOverrideNeverWarns(t *testing.T) {
+	parser := NewParser(
+		"xorm",
+		dialects.QueryDialect("postgres"),
+		names.SnakeMapper{},
+		names.SnakeMapper{},
+		caches.NewManager(),
+	)
+
+	type StructWithQuotedOverride struct {
+		Value string `xorm:"'BIGNIT(10)'"`
+	}
+
+	table, parseWarnings, err := parser.parse(reflect.ValueOf(new(StructWithQuotedOverride)))
+	assert.NoError(t, err)
+	assert.EqualValues(t, "BIGNIT(10)", table.Columns()[0].Name)
+	assert.Empty(t, parseWarnings)
+}
+
+// TestParseWithSmallSerial reproduces xorm/xorm#2596's exact repro:
+// `xorm:"SMALLSERIAL pk autoincr"` used to be silently treated as a
+// column name override (col.Name == "SMALLSERIAL", type taken from the Go
+// field). Now that schemas.SqlTypes registers SMALLSERIAL, it is a
+// recognised SQL type, so it must set the column's SQLType instead of
+// its name, and it must never produce a warning.
+func TestParseWithSmallSerial(t *testing.T) {
+	parser := NewParser(
+		"xorm",
+		dialects.QueryDialect("postgres"),
+		names.SnakeMapper{},
+		names.SnakeMapper{},
+		caches.NewManager(),
+	)
+
+	type StructWithSmallSerial struct {
+		Id int32 `xorm:"SMALLSERIAL pk autoincr"`
+	}
+
+	table, parseWarnings, err := parser.parse(reflect.ValueOf(new(StructWithSmallSerial)))
+	assert.NoError(t, err)
+	assert.EqualValues(t, "id", table.Columns()[0].Name)
+	assert.EqualValues(t, "SMALLSERIAL", table.Columns()[0].SQLType.Name)
+	assert.True(t, table.Columns()[0].IsAutoIncrement)
+	assert.True(t, table.Columns()[0].IsPrimaryKey)
+	assert.Empty(t, parseWarnings)
+}
+
+// TestParseWithExtendsCarriesEmbeddedWarnings reproduces the second
+// review finding on xorm/xorm#2596: ExtendsTagHandler parses an embedded
+// struct into its own, throwaway parentTable and moves its columns onto
+// the outer table, but used to discard parentTable itself along with
+// any warning recorded on it - so a typo-shaped tag on an
+// embedded field, which is furthest from the outer table definition the
+// caller is reading, never surfaced at all.
+func TestParseWithExtendsCarriesEmbeddedWarnings(t *testing.T) {
+	parser := NewParser(
+		"xorm",
+		dialects.QueryDialect("postgres"),
+		names.SnakeMapper{},
+		names.SnakeMapper{},
+		caches.NewManager(),
+	)
+
+	type EmbeddedWithTypoType struct {
+		Inner string `xorm:"EMBEDDEDCOL(10)"`
+	}
+
+	type StructWithExtendsAndTypoType struct {
+		Id  int32                `xorm:"pk autoincr"`
+		Emb EmbeddedWithTypoType `xorm:"extends"`
+	}
+
+	table, parseWarnings, err := parser.parse(reflect.ValueOf(new(StructWithExtendsAndTypoType)))
+	assert.NoError(t, err)
+	assert.EqualValues(t, "EMBEDDEDCOL", table.GetColumn("EMBEDDEDCOL").Name)
+	warnings := parseWarnings
+	if assert.Len(t, warnings, 1) {
+		assert.Equal(t, "EMBEDDEDCOL(10)", warnings[0].Tag)
+		assert.Equal(t, "Emb.Inner", warnings[0].Field)
+	}
+}
+
+// TestParseWithCacheAndWarningsIsStable pins that the cached table's
+// warnings are returned on every call, and that a caller cannot change the
+// cached warnings through the returned slice.
+func TestParseWithCacheAndWarningsIsStable(t *testing.T) {
+	parser := NewParser(
+		"xorm",
+		dialects.QueryDialect("postgres"),
+		names.SnakeMapper{},
+		names.SnakeMapper{},
+		caches.NewManager(),
+	)
+
+	type StructWithCachedWarning struct {
+		Value string `xorm:"MYCOL(10)"`
+	}
+
+	for i := 0; i < 3; i++ {
+		_, warnings, err := parser.ParseWithCacheAndWarnings(reflect.ValueOf(new(StructWithCachedWarning)))
+		assert.NoError(t, err)
+		if assert.Len(t, warnings, 1, "call %d", i) {
+			assert.Equal(t, "MYCOL(10)", warnings[0].Tag)
+			warnings[0].Tag = "changed"
+		}
+	}
+
+	parser.ClearCaches()
+	_, warnings, err := parser.ParseWithCacheAndWarnings(reflect.ValueOf(new(StructWithCachedWarning)))
+	assert.NoError(t, err)
+	assert.Len(t, warnings, 1)
+}

@@ -12,3 +12,13 @@ func TestUnsignedDecimalIsNumeric(t *testing.T) {
 		t.Fatalf("expected %s to be numeric", UnsignedDecimal)
 	}
 }
+
+func TestSmallSerialIsNumeric(t *testing.T) {
+	st := SQLType{Name: SmallSerial}
+	if !st.IsNumeric() {
+		t.Fatalf("expected %s to be numeric", SmallSerial)
+	}
+	if _, ok := SqlTypes[SmallSerial]; !ok {
+		t.Fatalf("expected %s to be registered in SqlTypes", SmallSerial)
+	}
+}

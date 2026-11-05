@@ -90,10 +90,13 @@ type Context struct {
 	isUnique        bool
 	indexNames      map[string]int
 	parser          *Parser
-	hasCacheTag     bool
-	hasNoCacheTag   bool
-	ignoreNext      bool
-	isUnsigned      bool
+	// warnings collects diagnostics raised by handlers; parseFieldWithTags
+	// returns them to its caller.
+	warnings      []Warning
+	hasCacheTag   bool
+	hasNoCacheTag bool
+	ignoreNext    bool
+	isUnsigned    bool
 }
 
 // Handler describes tag handler for XORM
@@ -370,9 +373,13 @@ func ExtendsTagHandler(ctx *Context) error {
 		isPtr = true
 		fallthrough
 	case reflect.Struct:
-		parentTable, err := ctx.parser.Parse(fieldValue)
+		parentTable, parentWarnings, err := ctx.parser.parse(fieldValue)
 		if err != nil {
 			return err
+		}
+		for _, warning := range parentWarnings {
+			warning.Field = fmt.Sprintf("%v.%v", ctx.col.FieldName, warning.Field)
+			ctx.warnings = append(ctx.warnings, warning)
 		}
 		for _, col := range parentTable.Columns() {
 			col.FieldName = fmt.Sprintf("%v.%v", ctx.col.FieldName, col.FieldName)

@@ -10,6 +10,7 @@ import (
 
 	"xorm.io/xorm/dialects"
 	"xorm.io/xorm/internal/utils"
+	"xorm.io/xorm/log"
 	"xorm.io/xorm/schemas"
 )
 
@@ -323,12 +324,15 @@ func buildColumnSyncDecision(features dialects.ColumnSyncFeatures, comparison di
 // decision.modifyCommentOnly whose dialect turns out not to implement
 // dialects.ColumnCommentModifier follows the same path: err is set, no
 // statement runs, and the warnings still log before the error returns.
-func applyColumnSyncDecision(session *Session, tableName, tableNameWithSchema string, comparison dialects.ColumnComparison, decision columnSyncDecision) error {
+func applyColumnSyncDecision(session *Session, tableName, tableNameWithSchema string, comparison dialects.ColumnComparison, decision columnSyncDecision) ([]SyncWarning, error) {
 	engine := session.engine
 	expected := comparison.Expected
 	actual := comparison.Actual
 
-	var err error
+	var (
+		err      error
+		warnings []SyncWarning
+	)
 
 	switch decision.typeAction {
 	case columnTypeSyncActionModifyVarcharExpand:
@@ -340,11 +344,19 @@ func applyColumnSyncDecision(session *Session, tableName, tableNameWithSchema st
 			tableNameWithSchema, expected.Name, comparison.Type.Actual, comparison.Type.Expected)
 		_, err = session.exec(engine.dialect.ModifyColumnSQL(tableNameWithSchema, expected))
 	case columnTypeSyncActionWarn:
-		engine.logger.Warnf("Table %s column %s db type is %s, struct type is %s",
-			tableNameWithSchema, expected.Name, comparison.Type.Actual, comparison.Type.Expected)
+		warnings = append(warnings, SyncWarning{
+			Kind: SyncWarningColumnTypeMismatch, Table: tableName, Object: SyncWarningObjectColumn, Name: expected.Name,
+			Expected: comparison.Type.Expected, Actual: comparison.Type.Actual,
+			Message: fmt.Sprintf("Table %s column %s db type is %s, struct type is %s",
+				tableNameWithSchema, expected.Name, comparison.Type.Actual, comparison.Type.Expected),
+		})
 	case columnTypeSyncActionWarnTextFromVarchar:
-		engine.logger.Warnf("Table %s column %s db type is %s, struct type is %s\n",
-			tableNameWithSchema, expected.Name, comparison.Type.Actual, comparison.Type.Expected)
+		warnings = append(warnings, SyncWarning{
+			Kind: SyncWarningColumnTypeMismatch, Table: tableName, Object: SyncWarningObjectColumn, Name: expected.Name,
+			Expected: comparison.Type.Expected, Actual: comparison.Type.Actual,
+			Message: fmt.Sprintf("Table %s column %s db type is %s, struct type is %s\n",
+				tableNameWithSchema, expected.Name, comparison.Type.Actual, comparison.Type.Expected),
+		})
 	}
 
 	if decision.modifyComment {
@@ -376,19 +388,31 @@ func applyColumnSyncDecision(session *Session, tableName, tableNameWithSchema st
 	}
 
 	if decision.warnDefault {
-		engine.logger.Warnf("Table %s Column %s db default is %s, struct default is %s",
-			tableName, expected.Name, actual.Default, expected.Default)
+		warnings = append(warnings, SyncWarning{
+			Kind: SyncWarningColumnDefaultMismatch, Table: tableName, Object: SyncWarningObjectColumn, Name: expected.Name,
+			Expected: expected.Default, Actual: actual.Default,
+			Message: fmt.Sprintf("Table %s Column %s db default is %s, struct default is %s",
+				tableName, expected.Name, actual.Default, expected.Default),
+		})
 	}
 
 	if decision.warnNullable {
-		engine.logger.Warnf("Table %s Column %s db nullable is %v, struct nullable is %v",
-			tableName, expected.Name, actual.Nullable, expected.Nullable)
+		warnings = append(warnings, SyncWarning{
+			Kind: SyncWarningColumnNullableMismatch, Table: tableName, Object: SyncWarningObjectColumn, Name: expected.Name,
+			Expected: fmt.Sprint(expected.Nullable), Actual: fmt.Sprint(actual.Nullable),
+			Message: fmt.Sprintf("Table %s Column %s db nullable is %v, struct nullable is %v",
+				tableName, expected.Name, actual.Nullable, expected.Nullable),
+		})
 	}
 
-	return err
+	return warnings, err
 }
 
 type SyncOptions struct {
+	// SilentWarnings stops Sync from writing its warnings to the logger.
+	// The warnings are still returned in SyncResult.Warnings. The default
+	// (false) logs them.
+	SilentWarnings             bool
 	WarnIfDatabaseColumnMissed bool
 	// IgnoreConstrains will not add, delete or update unique constrains
 	IgnoreConstrains bool
@@ -398,7 +422,21 @@ type SyncOptions struct {
 	IgnoreDropIndices bool
 }
 
-type SyncResult struct{}
+// SyncResult reports what a Sync run found.
+type SyncResult struct {
+	// Warnings holds non-fatal diagnostics about the synced structs, such
+	// as a struct tag that looks like an unrecognised SQL type name. They
+	// are always reported here, whether or not they are also logged (see
+	// SyncOptions.SilentWarnings).
+	Warnings []SyncWarning
+}
+
+// logSyncWarnings writes warnings to the engine's logger.
+func logSyncWarnings(logger log.ContextLogger, warnings ...SyncWarning) {
+	for _, w := range warnings {
+		logger.Warnf("%s", w.Message)
+	}
+}
 
 func shouldSyncColumn(col *schemas.Column) bool {
 	return col.MapType != schemas.ONLYFROMDB
@@ -511,9 +549,18 @@ func (session *Session) SyncWithOptions(opts SyncOptions, beans ...any) (*SyncRe
 
 	var syncResult SyncResult
 
+	// addWarnings records warnings for the result and, unless the caller
+	// asked for silence, logs them right away like v1 did.
+	addWarnings := func(warnings ...SyncWarning) {
+		syncResult.Warnings = append(syncResult.Warnings, warnings...)
+		if !opts.SilentWarnings {
+			logSyncWarnings(engine.logger, warnings...)
+		}
+	}
+
 	for _, bean := range beans {
 		v := utils.ReflectValue(bean)
-		table, err := engine.tagParser.ParseWithCache(v)
+		table, tableWarnings, err := engine.tagParser.ParseWithCacheAndWarnings(v)
 		if err != nil {
 			return nil, err
 		}
@@ -525,6 +572,12 @@ func (session *Session) SyncWithOptions(opts SyncOptions, beans ...any) (*SyncRe
 			tbName = engine.TableName(bean)
 		}
 		tbNameWithSchema := engine.tbNameWithSchema(tbName)
+		for _, w := range tableWarnings {
+			addWarnings(SyncWarning{
+				Kind: SyncWarningUnknownSQLType, Table: tbName, Object: SyncWarningObjectField,
+				Name: w.Field, Tag: w.Tag, Message: w.Message,
+			})
+		}
 
 		var oriTable *schemas.Table
 		for _, tb := range tables {
@@ -590,7 +643,10 @@ func (session *Session) SyncWithOptions(opts SyncOptions, beans ...any) (*SyncRe
 
 			comparison := engine.dialect.CompareColumns(col, oriCol)
 			decision := buildColumnSyncDecision(columnSyncFeaturesFor(engine.dialect), comparison)
-			if err = applyColumnSyncDecision(session, tbName, tbNameWithSchema, comparison, decision); err != nil {
+			applyWarnings, err := applyColumnSyncDecision(session, tbName, tbNameWithSchema, comparison, decision)
+			// Warnings are reported even when the statement failed, as in v1.
+			addWarnings(applyWarnings...)
+			if err != nil {
 				return nil, err
 			}
 		}
@@ -655,7 +711,10 @@ func (session *Session) SyncWithOptions(opts SyncOptions, beans ...any) (*SyncRe
 			// check all the columns which removed from struct fields but left on database tables.
 			for _, colName := range oriTable.ColumnsSeq() {
 				if table.GetColumn(colName) == nil {
-					engine.logger.Warnf("Table %s has column %s but struct has not related field", engine.TableName(oriTable.Name, true), colName)
+					addWarnings(SyncWarning{
+						Kind: SyncWarningColumnMissingInStruct, Table: tbName, Object: SyncWarningObjectColumn, Name: colName,
+						Message: fmt.Sprintf("Table %s has column %s but struct has not related field", engine.TableName(oriTable.Name, true), colName),
+					})
 				}
 			}
 		}

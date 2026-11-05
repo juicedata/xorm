@@ -921,7 +921,12 @@ func (db *postgres) SQLType(c *schemas.Column) string {
 			return schemas.BigSerial
 		}
 		return schemas.BigInt
-	case schemas.Serial, schemas.BigSerial:
+	// TODO: render SMALLSERIAL for an autoincrement SMALLINT column. Today it
+	// falls through to the default arm and renders SERIAL, which is
+	// indistinguishable from a real INTEGER-backed serial column. Fixing it
+	// changes how Sync compares existing columns, so it is deferred to a
+	// release that can document that behaviour change (xorm/xorm#2623).
+	case schemas.Serial, schemas.BigSerial, schemas.SmallSerial:
 		c.IsAutoIncrement = true
 		c.Nullable = false
 		res = t
@@ -984,7 +989,7 @@ func (db *postgres) ColumnTypeKind(t string) int {
 		return schemas.TIME_TYPE
 	case "VARCHAR", "TEXT":
 		return schemas.TEXT_TYPE
-	case "BIGINT", "BIGSERIAL", "SMALLINT", "INT", "INT8", "INT4", "INTEGER", "SERIAL", "FLOAT", "FLOAT4", "REAL", "DOUBLE PRECISION":
+	case "BIGINT", "BIGSERIAL", "SMALLINT", "SMALLSERIAL", "INT", "INT8", "INT4", "INTEGER", "SERIAL", "FLOAT", "FLOAT4", "REAL", "DOUBLE PRECISION":
 		return schemas.NUMERIC_TYPE
 	case "BOOL":
 		return schemas.BOOL_TYPE
@@ -1081,13 +1086,6 @@ func (db *postgres) ModifyColumnCommentSQL(tableName string, col *schemas.Column
 	return fmt.Sprintf("COMMENT ON COLUMN %s.%s.%s IS '%s'", quoter.Quote(db.getSchema()), quoter.Quote(tableName), quoter.Quote(col.Name), col.Comment)
 }
 
-// postgresSmallSerial is SQLType's would-be rendering of an autoincrement
-// SMALLINT column. postgres.SQLType has no case for schemas.SmallInt, so it
-// never actually produces this string today (it falls through to the
-// default arm and renders schemas.Serial instead) - this entry is kept so
-// alterColumnPseudoTypes stays correct if that gap is ever closed.
-const postgresSmallSerial = "SMALLSERIAL"
-
 // alterColumnPseudoTypes maps each CREATE TABLE-only serial pseudo-type name
 // SQLType can render to its concrete PostgreSQL type. The mapping is exact -
 // SERIAL/BIGSERIAL/SMALLSERIAL each describe exactly INTEGER/BIGINT/SMALLINT
@@ -1096,7 +1094,7 @@ const postgresSmallSerial = "SMALLSERIAL"
 var alterColumnPseudoTypes = map[string]string{
 	schemas.Serial:      schemas.Integer,
 	schemas.BigSerial:   schemas.BigInt,
-	postgresSmallSerial: schemas.SmallInt,
+	schemas.SmallSerial: schemas.SmallInt,
 }
 
 // alterColumnTypeSQL returns the type name to use in ALTER TABLE ... ALTER

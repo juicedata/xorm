@@ -145,6 +145,7 @@ func TestPostgresModifyColumnSQLAutoIncrementUsesConcreteType(t *testing.T) {
 		{"explicit BIGSERIAL type tag", schemas.BigSerial, "BIGINT", "BIGSERIAL"},
 		{"explicit SERIAL type tag", schemas.Serial, "INTEGER", "SERIAL"},
 		{"smallint autoincrement falls through to SERIAL, must not narrow to SMALLINT", schemas.SmallInt, "INTEGER", "SERIAL"},
+		{"explicit SMALLSERIAL type tag", schemas.SmallSerial, "SMALLINT", "SMALLSERIAL"},
 	}
 
 	for _, test := range tests {

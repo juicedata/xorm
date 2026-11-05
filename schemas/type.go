@@ -159,6 +159,9 @@ var (
 
 	Serial    = "SERIAL"
 	BigSerial = "BIGSERIAL"
+	// SmallSerial is a PostgreSQL-only pseudo-type; other dialects pass the
+	// name through unchanged, so it is not usable as a tag there.
+	SmallSerial = "SMALLSERIAL"
 
 	Json  = "JSON"
 	Jsonb = "JSONB"
@@ -234,8 +237,9 @@ var (
 		Bool:    BOOL_TYPE,
 		Boolean: BOOL_TYPE,
 
-		Serial:    NUMERIC_TYPE,
-		BigSerial: NUMERIC_TYPE,
+		Serial:      NUMERIC_TYPE,
+		BigSerial:   NUMERIC_TYPE,
+		SmallSerial: NUMERIC_TYPE,
 
 		"INT8": NUMERIC_TYPE,
 

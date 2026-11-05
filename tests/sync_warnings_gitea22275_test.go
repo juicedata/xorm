@@ -766,6 +766,126 @@ func TestSyncWarningMySQLDecimalCommentDoesNotNarrowColumn(t *testing.T) {
 		"expected the stored value to survive Sync without being rounded to the struct tag's narrower scale")
 }
 
+type syncWarningUnknownSQLTypeTag struct {
+	Id    int64  `xorm:"pk autoincr"`
+	Value string `xorm:"MYCOL(10)"`
+}
+
+// TestSyncResultReportsUnknownSQLTypeLikeTag covers xorm/xorm#2596: a tag
+// token that looks like an unrecognised SQL type is reported in
+// SyncResult.Warnings on every Sync (the parsed table is cached, nothing is
+// consumed), and by default it is also logged.
+func TestSyncResultReportsUnknownSQLTypeLikeTag(t *testing.T) {
+	assert.NoError(t, PrepareEngine())
+
+	const tableName = "sync_warning_unknown_sql_type_tag"
+	dropTestTable(tableName)
+	defer dropTestTable(tableName)
+
+	recorder := captureWarnings(t)
+	for i := 0; i < 2; i++ {
+		result, err := testEngine.Table(tableName).SyncWithOptions(xorm.SyncOptions{}, new(syncWarningUnknownSQLTypeTag))
+		assert.NoError(t, err)
+		if assert.Len(t, result.Warnings, 1, "Sync call %d", i) {
+			w := result.Warnings[0]
+			assert.Equal(t, xorm.SyncWarningUnknownSQLType, w.Kind)
+			// Sync reports the table name as the engine spells it, which includes
+			// the schema when the engine has one (the "postgres with schema" run).
+			assert.Equal(t, qualifiedTableName(tableName), w.Table)
+			assert.Equal(t, xorm.SyncWarningObjectField, w.Object)
+			assert.Equal(t, "Value", w.Name)
+			assert.Equal(t, "MYCOL(10)", w.Tag)
+		}
+	}
+	assert.True(t, recorder.hasMessageContaining("MYCOL"),
+		"expected the default (SilentWarnings=false) to log the warning, got: %v", recorder.messages())
+}
+
+// TestSyncSilentWarningsStillReturnsWarnings pins that SilentWarnings only
+// stops the logging: the warning is still returned in SyncResult.Warnings.
+func TestSyncSilentWarningsStillReturnsWarnings(t *testing.T) {
+	assert.NoError(t, PrepareEngine())
+
+	const tableName = "sync_warning_silent_unknown_sql_type_tag"
+	dropTestTable(tableName)
+	defer dropTestTable(tableName)
+
+	recorder := captureWarnings(t)
+	result, err := testEngine.Table(tableName).SyncWithOptions(xorm.SyncOptions{SilentWarnings: true}, new(syncWarningUnknownSQLTypeTag))
+	assert.NoError(t, err)
+	if assert.Len(t, result.Warnings, 1) {
+		assert.Equal(t, "MYCOL(10)", result.Warnings[0].Tag)
+		assert.Equal(t, xorm.SyncWarningObjectField, result.Warnings[0].Object)
+	}
+	assert.False(t, recorder.hasMessageContaining("MYCOL"),
+		"expected SilentWarnings=true to keep the warning out of the logger, got: %v", recorder.messages())
+}
+
+type syncWarningNoUnknownSQLTypeTag struct {
+	Id    int64  `xorm:"pk autoincr"`
+	Value string `xorm:"VARCHAR(255)"`
+}
+
+// TestSyncResultHasNoWarningsForRecognisedTags pins that Sync reports
+// nothing for a struct whose tags are all recognised.
+func TestSyncResultHasNoWarningsForRecognisedTags(t *testing.T) {
+	assert.NoError(t, PrepareEngine())
+
+	const tableName = "sync_warning_recognised_tags"
+	dropTestTable(tableName)
+	defer dropTestTable(tableName)
+
+	result, err := testEngine.Table(tableName).SyncWithOptions(xorm.SyncOptions{}, new(syncWarningNoUnknownSQLTypeTag))
+	assert.NoError(t, err)
+	assert.Empty(t, result.Warnings)
+}
+
+type syncSmallSerialRoundTrip struct {
+	Id int16 `xorm:"SMALLSERIAL pk autoincr"`
+}
+
+// TestSyncSmallSerialRoundTrip reproduces xorm/xorm#2596's exact repro
+// and closes it: `xorm:"SMALLSERIAL pk autoincr"` used to be silently
+// treated as a column name override (engine.TableInfo reported the
+// column literally named "SMALLSERIAL", typed from the Go int16 field,
+// confirmed live before this fix). Now that schemas.SqlTypes registers
+// SMALLSERIAL, Sync must create a real smallint-backed, sequence-owned
+// column named "id", GetColumns must read it back as such, and inserting
+// must auto-assign the id from the sequence.
+func TestSyncSmallSerialRoundTrip(t *testing.T) {
+	assert.NoError(t, PrepareEngine())
+	if testEngine.Dialect().URI().DBType != schemas.POSTGRES {
+		t.Skip("postgres only")
+	}
+
+	const tableName = "sync_smallserial_round_trip"
+	dropTestTable(tableName)
+	defer dropTestTable(tableName)
+
+	assert.NoError(t, testEngine.Table(tableName).Sync(new(syncSmallSerialRoundTrip)))
+	assertTableVisible(t, tableName)
+
+	assert.Equal(t, "smallint", postgresColumnDataType(t, tableName, "id"),
+		"expected Sync to create a real smallint-backed column for a SMALLSERIAL-tagged field")
+
+	created := columnFromDBMetas(t, tableName, "id")
+	assert.True(t, created.IsAutoIncrement, "expected the column to read back as autoincrement")
+	assert.True(t, created.IsPrimaryKey, "expected the column to read back as the primary key")
+	assertPostgresColumnStillSequenceBacked(t, tableName, "id")
+	assertPostgresColumnDefaultIsNextval(t, tableName, "id")
+
+	// TODO(xorm/xorm#2623): a second Sync and a comment-only Sync against this
+	// column currently report a false type mismatch (the column reads back as
+	// SMALLINT autoincrement and renders SERIAL, the tag renders SMALLSERIAL).
+	// Assert they are silent and type-preserving once that is fixed.
+
+	inserted := &syncSmallSerialRoundTrip{}
+	cnt, err := testEngine.Table(tableName).Insert(inserted)
+	assert.NoError(t, err)
+	assert.EqualValues(t, 1, cnt)
+	assert.Greater(t, inserted.Id, int16(0), "expected the sequence to auto-assign the id on insert")
+}
+
 // assertPostgresColumnStillSequenceBacked fails t if tableName.columnName is
 // not backed by an owned sequence, independently of Sync/GetColumns, so a
 // "fix" for xorm/xorm#2594 that dropped the sequence as a side effect of
