@@ -787,6 +787,25 @@ type postgres struct {
 	Base
 }
 
+// CompareColumns is Base.CompareColumns with one PostgreSQL-specific rule for
+// an explicit SMALLSERIAL tag (xorm/xorm#2623). postgres.SQLType renders an
+// autoincrement SMALLINT as SERIAL, which is also how an integer-backed serial
+// column renders, so the SMALLINT autoincrement column a SMALLSERIAL field
+// creates would never compare equal to the SMALLSERIAL tag. Only when the
+// struct asks for SMALLSERIAL explicitly, that database column is read as
+// SMALLSERIAL too. An integer-backed serial column still renders SERIAL, so
+// it still differs from the tag and Sync warns. Columns not tagged SMALLSERIAL
+// are compared exactly as before.
+func (db *postgres) CompareColumns(expected, actual *schemas.Column) ColumnComparison {
+	if strings.EqualFold(expected.SQLType.Name, schemas.SmallSerial) &&
+		strings.EqualFold(actual.SQLType.Name, schemas.SmallInt) && actual.IsAutoIncrement {
+		adjusted := *actual
+		adjusted.SQLType.Name = schemas.SmallSerial
+		actual = &adjusted
+	}
+	return db.Base.CompareColumns(expected, actual)
+}
+
 // Alias returns a alias of column
 func (db *postgres) Alias(col string) string {
 	v, ok := postgresColAliases[strings.ToLower(col)]
@@ -925,7 +944,8 @@ func (db *postgres) SQLType(c *schemas.Column) string {
 	// falls through to the default arm and renders SERIAL, which is
 	// indistinguishable from a real INTEGER-backed serial column. Fixing it
 	// changes how Sync compares existing columns, so it is deferred to a
-	// release that can document that behaviour change (xorm/xorm#2623).
+	// release that can document that behaviour change. An explicit SMALLSERIAL tag
+	// does not need it, see CompareColumns (xorm/xorm#2623).
 	case schemas.Serial, schemas.BigSerial, schemas.SmallSerial:
 		c.IsAutoIncrement = true
 		c.Nullable = false

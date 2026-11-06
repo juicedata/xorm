@@ -243,3 +243,28 @@ func TestPostgresModifyColumnCommentSQLWithSchema(t *testing.T) {
 	commentSQL := modifier.ModifyColumnCommentSQL("t", col)
 	assert.Equal(t, `COMMENT ON COLUMN "myschema"."t"."price" IS 'new comment'`, commentSQL)
 }
+
+// TestPostgresCompareColumnsSmallSerial pins xorm/xorm#2623: an explicit
+// SMALLSERIAL tag compares equal to the SMALLINT autoincrement column it
+// creates, still differs from an integer-backed serial column, and an
+// untagged SMALLINT autoincrement field is compared exactly as before.
+func TestPostgresCompareColumnsSmallSerial(t *testing.T) {
+	dialect, err := OpenDialect("postgres", "postgres://user:pass@localhost:5432/db?sslmode=disable")
+	assert.NoError(t, err)
+
+	smallSerialTag := &schemas.Column{Name: "id", SQLType: schemas.SQLType{Name: schemas.SmallSerial}, IsPrimaryKey: true, IsAutoIncrement: true}
+	smallIntTag := &schemas.Column{Name: "id", SQLType: schemas.SQLType{Name: schemas.SmallInt}, IsPrimaryKey: true, IsAutoIncrement: true}
+	dbSmallInt := &schemas.Column{Name: "id", SQLType: schemas.SQLType{Name: schemas.SmallInt}, IsPrimaryKey: true, IsAutoIncrement: true}
+	dbInteger := &schemas.Column{Name: "id", SQLType: schemas.SQLType{Name: schemas.Integer}, IsPrimaryKey: true, IsAutoIncrement: true}
+	dbSmallIntPlain := &schemas.Column{Name: "id", SQLType: schemas.SQLType{Name: schemas.SmallInt}, IsPrimaryKey: true}
+
+	assert.Equal(t, ColumnCompareEqual, dialect.CompareColumns(smallSerialTag, dbSmallInt).Type.Status)
+	assert.Equal(t, ColumnCompareDifferent, dialect.CompareColumns(smallSerialTag, dbInteger).Type.Status)
+	assert.Equal(t, ColumnCompareDifferent, dialect.CompareColumns(smallSerialTag, dbSmallIntPlain).Type.Status)
+	// Untagged SMALLINT autoincrement keeps the old SERIAL rendering on both sides.
+	assert.Equal(t, ColumnCompareEqual, dialect.CompareColumns(smallIntTag, dbInteger).Type.Status)
+	assert.Equal(t, ColumnCompareEqual, dialect.CompareColumns(smallIntTag, dbSmallInt).Type.Status)
+
+	// The caller's columns are not modified.
+	assert.Equal(t, schemas.SmallInt, dbSmallInt.SQLType.Name)
+}

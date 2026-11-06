@@ -844,13 +844,18 @@ type syncSmallSerialRoundTrip struct {
 	Id int16 `xorm:"SMALLSERIAL pk autoincr"`
 }
 
+type syncSmallSerialRoundTripComment struct {
+	Id int16 `xorm:"SMALLSERIAL pk autoincr comment('new comment')"`
+}
+
 // TestSyncSmallSerialRoundTrip reproduces xorm/xorm#2596's exact repro
 // and closes it: `xorm:"SMALLSERIAL pk autoincr"` used to be silently
 // treated as a column name override (engine.TableInfo reported the
 // column literally named "SMALLSERIAL", typed from the Go int16 field,
 // confirmed live before this fix). Now that schemas.SqlTypes registers
 // SMALLSERIAL, Sync must create a real smallint-backed, sequence-owned
-// column named "id", GetColumns must read it back as such, and inserting
+// column named "id", GetColumns must read it back as such, repeated and
+// comment-only Syncs must be silent and type-preserving, and inserting
 // must auto-assign the id from the sequence.
 func TestSyncSmallSerialRoundTrip(t *testing.T) {
 	assert.NoError(t, PrepareEngine())
@@ -874,10 +879,19 @@ func TestSyncSmallSerialRoundTrip(t *testing.T) {
 	assertPostgresColumnStillSequenceBacked(t, tableName, "id")
 	assertPostgresColumnDefaultIsNextval(t, tableName, "id")
 
-	// TODO(xorm/xorm#2623): a second Sync and a comment-only Sync against this
-	// column currently report a false type mismatch (the column reads back as
-	// SMALLINT autoincrement and renders SERIAL, the tag renders SMALLSERIAL).
-	// Assert they are silent and type-preserving once that is fixed.
+	// A second Sync against the column it created must be silent, even
+	// though the column reads back as SMALLINT autoincrement (xorm/xorm#2623).
+	recorder := captureWarnings(t)
+	assert.NoError(t, testEngine.Table(tableName).Sync(new(syncSmallSerialRoundTrip)))
+	assert.False(t, recorder.hasMessageContaining("id"),
+		"expected no warning re-syncing the same SMALLSERIAL-tagged struct, got: %v", recorder.messages())
+
+	// A comment-only Sync applies the comment and never touches the type.
+	assert.NoError(t, testEngine.Table(tableName).Sync(new(syncSmallSerialRoundTripComment)))
+	assert.Equal(t, "new comment", columnFromDBMetas(t, tableName, "id").Comment)
+	assert.Equal(t, "smallint", postgresColumnDataType(t, tableName, "id"))
+	assertPostgresColumnStillSequenceBacked(t, tableName, "id")
+	assertPostgresColumnDefaultIsNextval(t, tableName, "id")
 
 	inserted := &syncSmallSerialRoundTrip{}
 	cnt, err := testEngine.Table(tableName).Insert(inserted)
@@ -1946,4 +1960,29 @@ func TestSyncWarningMSSQLNumericCommentSyncDoesNotNarrowColumn(t *testing.T) {
 	assert.True(t, has)
 	assert.InDelta(t, 1.2345, price, 0.00001,
 		"expected the stored value to survive Sync without being rounded to the struct tag's narrower scale")
+}
+
+// TestSyncSmallSerialTagAgainstExistingIntegerSerialWarns pins that an
+// explicit SMALLSERIAL tag still warns when the existing column is an
+// integer-backed serial one (xorm/xorm#2623): the struct asks for a smallint
+// and the database has an integer, and Sync must not change the column.
+func TestSyncSmallSerialTagAgainstExistingIntegerSerialWarns(t *testing.T) {
+	assert.NoError(t, PrepareEngine())
+	if testEngine.Dialect().URI().DBType != schemas.POSTGRES {
+		t.Skip("postgres only")
+	}
+
+	const tableName = "sync_smallserial_vs_integer_serial"
+	dropTestTable(tableName)
+	defer dropTestTable(tableName)
+
+	_, err := testEngine.Exec(fmt.Sprintf("CREATE TABLE %s (id SERIAL PRIMARY KEY)", qualifiedTableName(tableName)))
+	assert.NoError(t, err)
+
+	recorder := captureWarnings(t)
+	assert.NoError(t, testEngine.Table(tableName).Sync(new(syncSmallSerialRoundTrip)))
+	assert.True(t, recorder.hasMessageContaining("db type is SERIAL, struct type is SMALLSERIAL"),
+		"expected a type mismatch warning, got: %v", recorder.messages())
+	assert.Equal(t, "integer", postgresColumnDataType(t, tableName, "id"),
+		"expected Sync to leave the existing integer column alone")
 }
