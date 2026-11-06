@@ -253,7 +253,8 @@ func (session *Session) NoCascade() *Session {
 	return session
 }
 
-// ForUpdate Set Read/Write locking for UPDATE
+// ForUpdate Set Read/Write locking for UPDATE. Only MySQL and PostgreSQL are
+// supported, other dialects return an error.
 func (session *Session) ForUpdate() *Session {
 	session.statement.IsForUpdate = true
 	return session

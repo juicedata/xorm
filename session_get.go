@@ -24,7 +24,8 @@ import (
 var ErrObjectIsNil = errors.New("object should not be nil")
 
 // Get retrieve one record from database, bean's non-empty fields
-// will be as conditions
+// will be as conditions. Zero value fields are skipped, use Where or
+// MustCols when a zero value matters.
 func (session *Session) Get(beans ...any) (bool, error) {
 	if session.isAutoClose {
 		defer session.Close()

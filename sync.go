@@ -490,15 +490,20 @@ func schemaTableForSync(table *schemas.Table) *schemas.Table {
 }
 
 // Sync the new struct changes to database, this method will automatically add
-// table, column, index, unique. but will not delete or change anything.
-// If you change some field, you should change the database manually.
+// table, column, index, unique. It never drops tables or columns, but it does
+// drop indexes and unique constraints that are not declared on the struct.
+// Use SyncWithOptions with IgnoreDropIndices to keep them. Changes of column
+// nullability and default value are only warned about, so apply them with
+// a manual migration.
+// See docs/common-pitfalls.md.
 func (engine *Engine) Sync(beans ...any) error {
 	session := engine.NewSession()
 	defer session.Close()
 	return session.Sync(beans...)
 }
 
-// SyncWithOptions sync the database schemas according options and table structs
+// SyncWithOptions sync the database schemas according options and table structs.
+// Use it instead of Sync for partial migrations, e.g. with IgnoreDropIndices.
 func (engine *Engine) SyncWithOptions(opts SyncOptions, beans ...any) (*SyncResult, error) {
 	session := engine.NewSession()
 	defer session.Close()
@@ -517,7 +522,8 @@ func (session *Session) Sync2(beans ...any) error {
 	return session.Sync(beans...)
 }
 
-// Sync synchronize structs to database tables
+// Sync synchronize structs to database tables. Like Engine.Sync it drops
+// indexes that are not declared on the struct, see SyncOptions.IgnoreDropIndices.
 func (session *Session) Sync(beans ...any) error {
 	_, err := session.SyncWithOptions(SyncOptions{
 		WarnIfDatabaseColumnMissed: false,

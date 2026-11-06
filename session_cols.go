@@ -87,7 +87,9 @@ func (session *Session) Select(str string) *Session {
 	return session
 }
 
-// Cols provides some columns to special
+// Cols provides some columns to special. For Update only these columns are
+// written, even if they are zero values. Names that match no column are
+// silently ignored.
 func (session *Session) Cols(columns ...string) *Session {
 	session.statement.Cols(columns...)
 	return session
@@ -136,7 +138,8 @@ func (session *Session) Nullable(columns ...string) *Session {
 }
 
 // NoAutoTime means do not automatically give created field and updated field
-// the current time on the current session temporarily
+// the current time on the current session temporarily. Without it a column
+// tagged "updated" is always written by Update.
 func (session *Session) NoAutoTime() *Session {
 	session.statement.UseAutoTime = false
 	return session
