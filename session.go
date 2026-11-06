@@ -193,7 +193,11 @@ func (session *Session) getQueryer() core.Queryer {
 	return session.db()
 }
 
-// ContextCache enable context cache or not
+// ContextCache enable context cache or not. It only takes effect on the
+// next query (currently Get) of this chain: the statement, including the
+// context cache, Table, Alias and Join, is reset after each query. Find and
+// Count do not read the context cache, and a following query on the same
+// session must set Table/Join again (or use FindAndCount).
 func (session *Session) ContextCache(context contexts.ContextCache) *Session {
 	session.statement.SetContextCache(context)
 	return session
