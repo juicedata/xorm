@@ -14,6 +14,27 @@ import (
 	"xorm.io/xorm/internal/utils"
 )
 
+// isZeroDateTimeWithFraction reports whether s (with a fractional second part
+// at index 19) is a zero date time such as "0000-00-00T00:00:00.000Z" or
+// "0001-01-01 00:00:00.000000", whatever follows the fraction (e.g. a zone).
+func isZeroDateTimeWithFraction(s string, sep byte) bool {
+	if len(s) < 21 || s[10] != sep {
+		return false
+	}
+	if !strings.HasPrefix(s, "0000-00-00") && !strings.HasPrefix(s, "0001-01-01") {
+		return false
+	}
+	if s[11:19] != "00:00:00" {
+		return false
+	}
+	for i := 20; i < len(s) && s[i] >= '0' && s[i] <= '9'; i++ {
+		if s[i] != '0' {
+			return false
+		}
+	}
+	return true
+}
+
 // String2Time converts a string to time with original location
 // be aware for time strings (HH:mm:ss) returns zero year (LMT) for converted location
 func String2Time(s string, originalLocation, convertedLocation *time.Location) (*time.Time, error) {
@@ -49,8 +70,7 @@ func String2Time(s string, originalLocation, convertedLocation *time.Location) (
 		dt = dt.In(convertedLocation)
 		return &dt, nil
 	case len(s) >= 21 && s[10] == 'T' && s[19] == '.':
-		if strings.HasPrefix(s, "0000-00-00T00:00:00."+strings.Repeat("0", len(s)-20)) ||
-			strings.HasPrefix(s, "0001-01-01T00:00:00."+strings.Repeat("0", len(s)-20)) {
+		if isZeroDateTimeWithFraction(s, 'T') {
 			return &time.Time{}, nil
 		}
 		var dt time.Time
@@ -68,8 +88,7 @@ func String2Time(s string, originalLocation, convertedLocation *time.Location) (
 		dt = dt.In(convertedLocation)
 		return &dt, nil
 	case len(s) >= 21 && s[19] == '.':
-		if strings.HasPrefix(s, "0000-00-00T00:00:00."+strings.Repeat("0", len(s)-20)) ||
-			strings.HasPrefix(s, "0001-01-01T00:00:00."+strings.Repeat("0", len(s)-20)) {
+		if isZeroDateTimeWithFraction(s, ' ') {
 			return &time.Time{}, nil
 		}
 		layout := "2006-01-02 15:04:05." + strings.Repeat("0", len(s)-20)

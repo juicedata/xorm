@@ -329,7 +329,7 @@ func (statement *Statement) oracleWriteInsertMultiple(w *builder.BytesWriter, ta
 		if _, err := fmt.Fprint(w, ") VALUES ("); err != nil {
 			return err
 		}
-		if _, err := fmt.Fprintf(w, cols, ")"); err != nil {
+		if _, err := fmt.Fprint(w, cols, ")"); err != nil {
 			return err
 		}
 	}

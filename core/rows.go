@@ -93,7 +93,7 @@ func fieldByName(v reflect.Value, name string) reflect.Value {
 		return v.Field(i)
 	}
 
-	return reflect.Zero(t)
+	return reflect.Value{}
 }
 
 // ScanStructByName scan data to a struct's pointer according field name
