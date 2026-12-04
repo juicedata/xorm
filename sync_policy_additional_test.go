@@ -607,7 +607,7 @@ func varcharPairComparison(expectedType, actualType string, expectedLength, actu
 			Reason:   "base sql type name",
 		},
 		Expected: &schemas.Column{Name: "col", Length: expectedLength},
-		Actual:   &schemas.Column{Name: "col", Length: actualLength},
+		Actual:   &schemas.Column{Name: "col", Length: actualLength, DefaultIsEmpty: true},
 	}
 }
 
@@ -653,6 +653,77 @@ func TestResolveVarcharWidenSyncActionUnboundedActualStaysSilent(t *testing.T) {
 
 	if got := resolveVarcharWidenSyncAction(features, comparison); got != columnTypeSyncActionNone {
 		t.Fatalf("resolveVarcharWidenSyncAction() = %v, want columnTypeSyncActionNone", got)
+	}
+}
+
+// mssql renders TEXT as VARCHAR(MAX); a bounded database varchar must be
+// converted when the dialect supports TextFromVarchar.
+func TestResolveVarcharWidenSyncActionMaxModifies(t *testing.T) {
+	features := dialects.ColumnSyncFeatures{TextFromVarchar: true, VarcharLengthChange: true}
+	comparison := varcharPairComparison("VARCHAR(MAX)", "VARCHAR(64)", 0, 64)
+
+	if got := resolveVarcharWidenSyncAction(features, comparison); got != columnTypeSyncActionModify {
+		t.Fatalf("resolveVarcharWidenSyncAction() = %v, want columnTypeSyncActionModify", got)
+	}
+}
+
+// mssql cannot ALTER a column to VARCHAR(MAX) while a default constraint,
+// index or primary key depends on it, so the migration degrades to a warning.
+func TestResolveVarcharWidenSyncActionMaxBlockedByDependenciesWarns(t *testing.T) {
+	features := dialects.ColumnSyncFeatures{TextFromVarchar: true, VarcharLengthChange: true}
+
+	withDefault := varcharPairComparison("VARCHAR(MAX)", "VARCHAR(64)", 0, 64)
+	withDefault.Actual.DefaultIsEmpty = false
+	withDefault.Actual.Default = "x"
+	withIndex := varcharPairComparison("VARCHAR(MAX)", "VARCHAR(64)", 0, 64)
+	withIndex.Actual.Indexes = map[string]int{"ix": schemas.IndexType}
+	withPK := varcharPairComparison("VARCHAR(MAX)", "VARCHAR(64)", 0, 64)
+	withPK.Actual.IsPrimaryKey = true
+
+	for name, comparison := range map[string]dialects.ColumnComparison{"default": withDefault, "index": withIndex, "pk": withPK} {
+		if got := resolveVarcharWidenSyncAction(features, comparison); got != columnTypeSyncActionWarnTextFromVarchar {
+			t.Fatalf("%s: resolveVarcharWidenSyncAction() = %v, want columnTypeSyncActionWarnTextFromVarchar", name, got)
+		}
+	}
+}
+
+func TestResolveVarcharWidenSyncActionNVarcharMaxModifies(t *testing.T) {
+	features := dialects.ColumnSyncFeatures{TextFromVarchar: true, VarcharLengthChange: true}
+
+	comparison := varcharPairComparison("NVARCHAR(MAX)", "NVARCHAR(64)", 0, 64)
+	if got := resolveVarcharWidenSyncAction(features, comparison); got != columnTypeSyncActionModify {
+		t.Fatalf("NVARCHAR(MAX): resolveVarcharWidenSyncAction() = %v, want columnTypeSyncActionModify", got)
+	}
+
+	comparison = varcharPairComparison("NVARCHAR(255)", "NVARCHAR(64)", 255, 64)
+	if got := resolveVarcharWidenSyncAction(features, comparison); got != columnTypeSyncActionModifyVarcharExpand {
+		t.Fatalf("NVARCHAR(255): resolveVarcharWidenSyncAction() = %v, want columnTypeSyncActionModifyVarcharExpand", got)
+	}
+}
+
+func TestResolveVarcharWidenSyncActionMaxUnsupportedStaysSilent(t *testing.T) {
+	features := dialects.ColumnSyncFeatures{VarcharLengthChange: true}
+	comparison := varcharPairComparison("VARCHAR(MAX)", "VARCHAR(64)", 0, 64)
+
+	if got := resolveVarcharWidenSyncAction(features, comparison); got != columnTypeSyncActionNone {
+		t.Fatalf("resolveVarcharWidenSyncAction() = %v, want columnTypeSyncActionNone", got)
+	}
+}
+
+// An actual VARCHAR(MAX) column reports Length == -1 and must not be touched.
+func TestResolveVarcharWidenSyncActionMaxAlreadyUnboundedStaysSilent(t *testing.T) {
+	features := dialects.ColumnSyncFeatures{TextFromVarchar: true, VarcharLengthChange: true}
+	comparison := varcharPairComparison("VARCHAR(MAX)", "VARCHAR(MAX)", 0, -1)
+
+	if got := resolveVarcharWidenSyncAction(features, comparison); got != columnTypeSyncActionNone {
+		t.Fatalf("resolveVarcharWidenSyncAction() = %v, want columnTypeSyncActionNone", got)
+	}
+}
+
+func TestMSSQLFeaturesEnableVarcharSync(t *testing.T) {
+	features := mustInitTestDialect(t, schemas.MSSQL).Features().ColumnSync
+	if !features.TextFromVarchar || !features.VarcharLengthChange {
+		t.Fatalf("mssql ColumnSync = %+v, want TextFromVarchar and VarcharLengthChange enabled", features)
 	}
 }
 

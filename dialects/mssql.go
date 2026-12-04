@@ -311,6 +311,12 @@ func (db *mssql) Version(ctx context.Context, queryer core.Queryer) (*schemas.Ve
 func (db *mssql) Features() *DialectFeatures {
 	return &DialectFeatures{
 		AutoincrMode: IncrAutoincrMode,
+		ColumnSync: ColumnSyncFeatures{
+			// mssql renders TEXT as VARCHAR(MAX) and supports
+			// ALTER TABLE ... ALTER COLUMN for varchar widening.
+			TextFromVarchar:     true,
+			VarcharLengthChange: true,
+		},
 	}
 }
 
@@ -450,7 +456,11 @@ func (db *mssql) DropTableSQL(tableName string) (string, bool) {
 }
 
 func (db *mssql) ModifyColumnSQL(tableName string, col *schemas.Column) string {
-	s, _ := ColumnString(db.dialect, col, false, true)
+	// ALTER COLUMN does not accept a DEFAULT clause on mssql (defaults are
+	// separate constraints), so render the definition without it.
+	noDefault := *col
+	noDefault.DefaultIsEmpty = true
+	s, _ := ColumnString(db.dialect, &noDefault, false, true)
 	return fmt.Sprintf("ALTER TABLE %s ALTER COLUMN %s", db.quoter.Quote(tableName), s)
 }
 

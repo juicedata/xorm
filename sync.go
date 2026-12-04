@@ -104,7 +104,13 @@ func resolveColumnTypeSyncAction(features dialects.ColumnSyncFeatures, compariso
 // nor resolveVarcharWidenSyncAction (below) needs anything past this,
 // since no dialect aliases varchar to or from another type name.
 func isVarcharToVarchar(expectedType, actualType string) bool {
-	return strings.HasPrefix(actualType, schemas.Varchar) && strings.HasPrefix(expectedType, schemas.Varchar)
+	return hasVarcharPrefix(actualType) && hasVarcharPrefix(expectedType)
+}
+
+// hasVarcharPrefix also accepts NVARCHAR, which mssql renders for varchar
+// columns when the default varchar type is configured as NVARCHAR.
+func hasVarcharPrefix(renderedType string) bool {
+	return strings.HasPrefix(renderedType, schemas.Varchar) || strings.HasPrefix(renderedType, schemas.NVarchar)
 }
 
 // resolveBareVarcharSyncAction handles v1's second outer-switch case,
@@ -144,10 +150,28 @@ func resolveBareVarcharSyncAction(features dialects.ColumnSyncFeatures, comparis
 // what keeps xorm/xorm#2583's suppression for a shrink or an unsupported
 // dialect.
 func resolveVarcharWidenSyncAction(features dialects.ColumnSyncFeatures, comparison dialects.ColumnComparison) columnTypeSyncAction {
+	// A bounded varchar against an unbounded VARCHAR(MAX) expectation (what
+	// mssql renders for TEXT) is the text-from-varchar migration. The type
+	// comparison treats both as the same base type, so it surfaces here.
+	if features.TextFromVarchar && comparison.Actual.Length > 0 && isUnboundedVarchar(comparison.Type.Expected) {
+		// mssql refuses ALTER COLUMN to VARCHAR(MAX) while a default
+		// constraint, index or primary key depends on the column. Warn
+		// instead of failing the whole Sync.
+		if !comparison.Actual.DefaultIsEmpty || len(comparison.Actual.Indexes) > 0 || comparison.Actual.IsPrimaryKey {
+			return columnTypeSyncActionWarnTextFromVarchar
+		}
+		return columnTypeSyncActionModify
+	}
 	if features.VarcharLengthChange && comparison.Actual.Length > 0 && comparison.Actual.Length < comparison.Expected.Length {
 		return columnTypeSyncActionModifyVarcharExpand
 	}
 	return columnTypeSyncActionNone
+}
+
+// isUnboundedVarchar reports whether a rendered type is a varchar declared
+// with an explicit MAX length, e.g. "VARCHAR(MAX)" or "NVARCHAR(MAX)".
+func isUnboundedVarchar(renderedType string) bool {
+	return hasVarcharPrefix(renderedType) && strings.HasSuffix(strings.ToUpper(renderedType), "(MAX)")
 }
 
 // resolveCommentSyncDecision is the single place that decides whether a

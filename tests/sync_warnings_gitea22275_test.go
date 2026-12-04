@@ -566,29 +566,17 @@ func TestSyncWarningSQLiteBoolDefaultRoundTrip(t *testing.T) {
 	})
 }
 
-// TestSyncWarningMSSQLVarcharLengthChangeNotApplied reproduces the
-// dialects/mssql.go ColumnSyncFeatures zero value
-// (VarcharLengthChange: false): a database VARCHAR(64) column against a
-// struct wanting VARCHAR(255) must not warn and, more importantly, must
-// not be widened. mssql's mssql.Features() leaves VarcharLengthChange at
-// its zero value, mirroring v1's hardcoded DBType checks that never
-// widened varchar columns on mssql/oracle/dameng. The length assertion is
-// the load-bearing one here: compareColumnTypes's base-sql-type-name
-// fallback already classifies any VARCHAR(N) vs VARCHAR(M) pair as
-// ColumnCompareEquivalent rather than ColumnCompareDifferent (see
-// TestSyncWarningPostgresVarcharReadBack's doc comment above), so the
-// warning stays empty regardless of VarcharLengthChange; only reading the
-// column back through DBMetas proves no ALTER ran (verified by
-// temporarily forcing mssql's CompareColumns to report the type as
-// genuinely different and VarcharLengthChange as true, which widens the
-// column to 255 and turns this assertion red).
-func TestSyncWarningMSSQLVarcharLengthChangeNotApplied(t *testing.T) {
+// TestSyncWarningMSSQLVarcharLengthChangeApplied checks that mssql widens a
+// database VARCHAR(64) column to VARCHAR(255) when the struct asks for it
+// (ColumnSyncFeatures.VarcharLengthChange is enabled for mssql), without
+// emitting a warning.
+func TestSyncWarningMSSQLVarcharLengthChangeApplied(t *testing.T) {
 	assert.NoError(t, PrepareEngine())
 	if testEngine.Dialect().URI().DBType != schemas.MSSQL {
 		t.Skip("mssql only")
 	}
 
-	const tableName = "sync_warning_mssql_varchar_length_not_applied"
+	const tableName = "sync_warning_mssql_varchar_length_applied"
 	dropTestTable(tableName)
 	defer dropTestTable(tableName)
 
@@ -597,43 +585,33 @@ func TestSyncWarningMSSQLVarcharLengthChangeNotApplied(t *testing.T) {
 	assert.NoError(t, err)
 	assertTableVisible(t, tableName)
 
-	type SyncWarningMSSQLVarcharLengthNotApplied struct {
+	type SyncWarningMSSQLVarcharLengthApplied struct {
 		Id        int64  `xorm:"pk"`
 		LowerName string `xorm:"VARCHAR(255) NOT NULL"`
 	}
 
 	recorder := captureWarnings(t)
-	assert.NoError(t, testEngine.Table(tableName).Sync(new(SyncWarningMSSQLVarcharLengthNotApplied)))
-	assert.False(t, recorder.hasMessageContaining("lower_name"),
-		"expected no warning about lower_name, got: %v", recorder.messages())
+	assert.NoError(t, testEngine.Table(tableName).Sync(new(SyncWarningMSSQLVarcharLengthApplied)))
+	assert.False(t, recorder.hasMessageContaining("db type is"),
+		"expected no type mismatch warning, got: %v", recorder.messages())
+	assert.True(t, recorder.hasMessageContaining("change type from varchar(64) to varchar(255)"),
+		"expected a change type log, got: %v", recorder.messages())
 
 	col := columnFromDBMetas(t, tableName, "lower_name")
-	assert.EqualValues(t, 64, col.Length,
-		"expected lower_name to stay VARCHAR(64) since mssql cannot widen varchar columns during sync")
+	assert.EqualValues(t, 255, col.Length,
+		"expected lower_name to be widened to VARCHAR(255)")
 }
 
-// TestSyncWarningMSSQLTextFromVarcharNotApplied reproduces the
-// dialects/mssql.go ColumnSyncFeatures zero value (TextFromVarchar:
-// false): a database VARCHAR(64) column against a struct wanting TEXT
-// must not warn and must not be altered. Unlike mysql, where TEXT renders
-// as the literal string "TEXT" and a mismatched VARCHAR column genuinely
-// warns ("db type is VARCHAR(64), struct type is TEXT") unless
-// TextFromVarchar is set, mssql's SQLType renders schemas.Text as
-// "VARCHAR(MAX)" (see dialects/mssql.go's SQLType, case schemas.Text).
-// That means resolveColumnTypeSyncAction's `expectedType == schemas.Text`
-// branch can never match on mssql - expectedType is always "VARCHAR(MAX)",
-// never the bare string "TEXT" - so this column is silent independent of
-// TextFromVarchar (verified by temporarily changing mssql's SQLType to
-// render schemas.Text as the literal "TEXT", which turns both assertions
-// below red: a warning appears and the column is left VARCHAR(64) instead
-// of being reported as already matching).
-func TestSyncWarningMSSQLTextFromVarcharNotApplied(t *testing.T) {
+// TestSyncWarningMSSQLTextFromVarcharApplied checks that mssql converts a
+// database VARCHAR(64) column to VARCHAR(MAX) when the struct wants TEXT
+// (mssql renders TEXT as VARCHAR(MAX)), without emitting a warning.
+func TestSyncWarningMSSQLTextFromVarcharApplied(t *testing.T) {
 	assert.NoError(t, PrepareEngine())
 	if testEngine.Dialect().URI().DBType != schemas.MSSQL {
 		t.Skip("mssql only")
 	}
 
-	const tableName = "sync_warning_mssql_text_from_varchar_not_applied"
+	const tableName = "sync_warning_mssql_text_from_varchar_applied"
 	dropTestTable(tableName)
 	defer dropTestTable(tableName)
 
@@ -642,19 +620,120 @@ func TestSyncWarningMSSQLTextFromVarcharNotApplied(t *testing.T) {
 	assert.NoError(t, err)
 	assertTableVisible(t, tableName)
 
-	type SyncWarningMSSQLTextFromVarcharNotApplied struct {
+	type SyncWarningMSSQLTextFromVarcharApplied struct {
 		Id          int64  `xorm:"pk"`
 		Description string `xorm:"TEXT NOT NULL"`
 	}
 
 	recorder := captureWarnings(t)
-	assert.NoError(t, testEngine.Table(tableName).Sync(new(SyncWarningMSSQLTextFromVarcharNotApplied)))
-	assert.False(t, recorder.hasMessageContaining("description"),
-		"expected no warning about description, got: %v", recorder.messages())
+	assert.NoError(t, testEngine.Table(tableName).Sync(new(SyncWarningMSSQLTextFromVarcharApplied)))
+	assert.False(t, recorder.hasMessageContaining("db type is"),
+		"expected no type mismatch warning, got: %v", recorder.messages())
+	assert.True(t, recorder.hasMessageContaining("VARCHAR(64) to ") && recorder.hasMessageContaining("VARCHAR(MAX)"),
+		"expected a change type log, got: %v", recorder.messages())
 
 	col := columnFromDBMetas(t, tableName, "description")
-	assert.EqualValues(t, 64, col.Length,
-		"expected description to stay VARCHAR(64) since mssql renders TEXT as VARCHAR(MAX)")
+	assert.EqualValues(t, -1, col.Length,
+		"expected description to become VARCHAR(MAX)")
+}
+
+// TestSyncWarningMSSQLVarcharWidenKeepsDefault guards the mssql ALTER COLUMN
+// path: it must not render a DEFAULT clause (a syntax error there), so a
+// column with a default constraint still widens.
+func TestSyncWarningMSSQLVarcharWidenKeepsDefault(t *testing.T) {
+	assert.NoError(t, PrepareEngine())
+	if testEngine.Dialect().URI().DBType != schemas.MSSQL {
+		t.Skip("mssql only")
+	}
+
+	const tableName = "sync_warning_mssql_varchar_widen_default"
+	dropTestTable(tableName)
+	defer dropTestTable(tableName)
+
+	_, err := testEngine.Exec(fmt.Sprintf(
+		"CREATE TABLE %s (id BIGINT NOT NULL PRIMARY KEY, nick NVARCHAR(64) NOT NULL DEFAULT 'x')",
+		qualifiedTableName(tableName)))
+	assert.NoError(t, err)
+	assertTableVisible(t, tableName)
+
+	type SyncWarningMSSQLVarcharWidenDefault struct {
+		Id   int64  `xorm:"pk"`
+		Nick string `xorm:"NVARCHAR(255) NOT NULL DEFAULT 'x'"`
+	}
+	assert.NoError(t, testEngine.Table(tableName).Sync(new(SyncWarningMSSQLVarcharWidenDefault)))
+
+	col := columnFromDBMetas(t, tableName, "nick")
+	assert.EqualValues(t, 255, col.Length)
+}
+
+// TestSyncWarningMSSQLWidenReportsDefaultMismatch checks that widening a
+// column (ALTER COLUMN cannot carry a DEFAULT, so the existing default
+// constraint is left untouched) still reports a changed struct default in
+// SyncResult.Warnings instead of silently ignoring it.
+func TestSyncWarningMSSQLWidenReportsDefaultMismatch(t *testing.T) {
+	assert.NoError(t, PrepareEngine())
+	if testEngine.Dialect().URI().DBType != schemas.MSSQL {
+		t.Skip("mssql only")
+	}
+
+	const tableName = "sync_warning_mssql_widen_default_mismatch"
+	dropTestTable(tableName)
+	defer dropTestTable(tableName)
+
+	_, err := testEngine.Exec(fmt.Sprintf(
+		"CREATE TABLE %s (id BIGINT NOT NULL PRIMARY KEY, nick NVARCHAR(64) NOT NULL DEFAULT 'old')", qualifiedTableName(tableName)))
+	assert.NoError(t, err)
+	assertTableVisible(t, tableName)
+
+	type SyncWarningMSSQLWidenDefaultMismatch struct {
+		Id   int64  `xorm:"pk"`
+		Nick string `xorm:"NVARCHAR(255) NOT NULL DEFAULT 'new'"`
+	}
+	result, err := testEngine.Table(tableName).SyncWithOptions(xorm.SyncOptions{SilentWarnings: true}, new(SyncWarningMSSQLWidenDefaultMismatch))
+	assert.NoError(t, err)
+
+	var found bool
+	for _, w := range result.Warnings {
+		if w.Kind == xorm.SyncWarningColumnDefaultMismatch && w.Name == "nick" {
+			found = true
+		}
+	}
+	assert.True(t, found, "expected a default mismatch warning for nick, got: %+v", result.Warnings)
+
+	col := columnFromDBMetas(t, tableName, "nick")
+	assert.EqualValues(t, 255, col.Length, "the column is still widened")
+	assert.Contains(t, col.Default, "old", "the existing default constraint is left as it was")
+}
+
+// TestSyncWarningMSSQLTextFromVarcharBlockedByIndex checks that a column which
+// cannot be altered to VARCHAR(MAX) (it is indexed) produces a warning instead
+// of aborting Sync, and stays unchanged.
+func TestSyncWarningMSSQLTextFromVarcharBlockedByIndex(t *testing.T) {
+	assert.NoError(t, PrepareEngine())
+	if testEngine.Dialect().URI().DBType != schemas.MSSQL {
+		t.Skip("mssql only")
+	}
+
+	const tableName = "sync_warning_mssql_text_blocked_by_index"
+	dropTestTable(tableName)
+	defer dropTestTable(tableName)
+
+	_, err := testEngine.Exec(fmt.Sprintf(
+		"CREATE TABLE %s (id BIGINT NOT NULL PRIMARY KEY, note VARCHAR(64) NOT NULL)", qualifiedTableName(tableName)))
+	assert.NoError(t, err)
+	_, err = testEngine.Exec(fmt.Sprintf(
+		"CREATE INDEX IDX_sync_mssql_text_blocked ON %s (note)", qualifiedTableName(tableName)))
+	assert.NoError(t, err)
+	assertTableVisible(t, tableName)
+
+	type SyncWarningMSSQLTextBlockedByIndex struct {
+		Id   int64  `xorm:"pk"`
+		Note string `xorm:"TEXT NOT NULL"`
+	}
+	assert.NoError(t, testEngine.Table(tableName).Sync(new(SyncWarningMSSQLTextBlockedByIndex)))
+
+	col := columnFromDBMetas(t, tableName, "note")
+	assert.EqualValues(t, 64, col.Length, "indexed column must stay bounded")
 }
 
 // TestSyncWarningMSSQLLegacyDatetimeMatchesTimeTime pins a genuinely
