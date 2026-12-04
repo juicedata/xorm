@@ -11,6 +11,10 @@ type EngineOptions struct {
 	// condition (Where, ID, condiBean ...) is given, instead of updating
 	// every row of the table. A Limit also satisfies the requirement.
 	RequireUpdateCond bool
+	// StrictCols makes Update and Insert return ErrUnknownColumn when a name
+	// given to Cols, MustCols or Omit matches no column of the table, instead
+	// of silently ignoring it. Map based Insert is not checked.
+	StrictCols bool
 }
 
 // EngineOption modifies EngineOptions
@@ -20,6 +24,13 @@ type EngineOption func(*EngineOptions)
 func WithRequireUpdateCond(enable bool) EngineOption {
 	return func(o *EngineOptions) {
 		o.RequireUpdateCond = enable
+	}
+}
+
+// WithStrictCols enables or disables the StrictCols option
+func WithStrictCols(enable bool) EngineOption {
+	return func(o *EngineOptions) {
+		o.StrictCols = enable
 	}
 }
 

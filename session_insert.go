@@ -82,6 +82,12 @@ func (session *Session) insertMultipleStruct(rowsSlicePtr any) (int64, error) {
 		return 0, err
 	}
 
+	if session.engine.options.StrictCols {
+		if err := session.checkStrictCols(); err != nil {
+			return 0, err
+		}
+	}
+
 	tableName := session.statement.TableName()
 	if len(tableName) == 0 {
 		return 0, ErrTableNotFound
@@ -266,6 +272,11 @@ func (session *Session) insertStruct(bean any) (int64, error) {
 	}
 	if len(session.statement.TableName()) == 0 {
 		return 0, ErrTableNotFound
+	}
+	if session.engine.options.StrictCols {
+		if err := session.checkStrictCols(); err != nil {
+			return 0, err
+		}
 	}
 
 	// handle BeforeInsertProcessor

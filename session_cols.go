@@ -89,7 +89,8 @@ func (session *Session) Select(str string) *Session {
 
 // Cols provides some columns to special. For Update only these columns are
 // written, even if they are zero values. Names that match no column are
-// silently ignored.
+// silently ignored, unless EngineOptions.StrictCols is enabled and the
+// statement is an Update or a struct Insert.
 func (session *Session) Cols(columns ...string) *Session {
 	session.statement.Cols(columns...)
 	return session

@@ -6,6 +6,7 @@ package xorm
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
 
 	"xorm.io/builder"
@@ -20,6 +21,10 @@ var (
 	// ErrNeedUpdateCond update needs at least one condition error, only
 	// returned when EngineOptions.RequireUpdateCond is enabled
 	ErrNeedUpdateCond = errors.New("Update action needs at least one condition")
+	// ErrUnknownColumn is returned by Update and Insert when Cols, MustCols or
+	// Omit names a column that does not exist, only when
+	// EngineOptions.StrictCols is enabled
+	ErrUnknownColumn = errors.New("unknown column")
 )
 
 func (session *Session) genAutoCond(condiBean any) (builder.Cond, error) {
@@ -138,6 +143,13 @@ func (session *Session) Update(bean any, condiBean ...any) (int64, error) {
 	}
 
 	table := session.statement.RefTable
+
+	// checked for struct and map updates alike, after the table is known
+	if session.engine.options.StrictCols {
+		if err := session.checkStrictCols(condiBean...); err != nil {
+			return 0, err
+		}
+	}
 
 	if session.statement.UseAutoTime && table != nil && table.Updated != "" {
 		if !session.statement.ColumnMap.Contain(table.Updated) &&
@@ -266,6 +278,62 @@ func (session *Session) Update(bean any, condiBean ...any) (int64, error) {
 	// --
 
 	return res.RowsAffected()
+}
+
+// checkStrictCols returns an error wrapping ErrUnknownColumn if a column name
+// of Cols, MustCols or Omit does not exist in the table of the statement.
+// MustCols (and UseBool) names are also applied to the struct condition bean
+// of Update, so a name is accepted when it exists in either table.
+func (session *Session) checkStrictCols(condiBean ...any) error {
+	table := session.statement.RefTable
+
+	var condTable *schemas.Table
+	if len(condiBean) > 0 && condiBean[0] != nil {
+		ct := reflect.Indirect(reflect.ValueOf(condiBean[0])).Kind()
+		if ct == reflect.Struct {
+			var err error
+			if condTable, err = session.engine.TableInfo(condiBean[0]); err != nil {
+				return err
+			}
+		}
+	}
+
+	has := func(name string, tables ...*schemas.Table) bool {
+		for _, tb := range tables {
+			if tb != nil && tb.GetColumn(name) != nil {
+				return true
+			}
+		}
+		return false
+	}
+	unknown := func(kind, name string) error {
+		tableName := ""
+		if table != nil {
+			tableName = table.Name
+		}
+		return fmt.Errorf("%w: %s(%q) of table %s", ErrUnknownColumn, kind, name, tableName)
+	}
+
+	if table != nil {
+		for _, name := range session.statement.ColumnMap {
+			if !has(name, table) {
+				return unknown("Cols", name)
+			}
+		}
+		for _, name := range session.statement.OmitColumnMap {
+			if !has(name, table) {
+				return unknown("Omit", name)
+			}
+		}
+	}
+	if table != nil || condTable != nil {
+		for name := range session.statement.MustColumnMap {
+			if !has(name, table, condTable) {
+				return unknown("MustCols", name)
+			}
+		}
+	}
+	return nil
 }
 
 func (session *Session) genUpdateColumns(bean any) ([]string, []any, []func(any), error) {

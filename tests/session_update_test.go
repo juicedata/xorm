@@ -1603,3 +1603,123 @@ func TestUpdateRequireCond(t *testing.T) {
 	assert.NoError(t, err)
 	assert.EqualValues(t, 1, cnt)
 }
+
+type UpdateStrictCols struct {
+	Id   int64
+	Name string
+	Age  int
+}
+
+func TestUpdateStrictCols(t *testing.T) {
+	assert.NoError(t, PrepareEngine())
+	assertSync(t, new(UpdateStrictCols))
+
+	_, err := testEngine.Insert(&UpdateStrictCols{Name: "a", Age: 1})
+	assert.NoError(t, err)
+
+	// disabled by default: unknown names are ignored
+	_, err = testEngine.ID(1).Cols("nope").Update(&UpdateStrictCols{Name: "x"})
+	assert.NotErrorIs(t, err, xorm.ErrUnknownColumn)
+
+	testEngine.SetOptions(xorm.WithStrictCols(true))
+	defer testEngine.SetOptions(xorm.WithStrictCols(false))
+
+	_, err = testEngine.ID(1).Cols("nope").Update(&UpdateStrictCols{Name: "x"})
+	assert.ErrorIs(t, err, xorm.ErrUnknownColumn)
+
+	_, err = testEngine.ID(1).MustCols("nope").Update(&UpdateStrictCols{Name: "x"})
+	assert.ErrorIs(t, err, xorm.ErrUnknownColumn)
+
+	_, err = testEngine.ID(1).Omit("nope").Update(&UpdateStrictCols{Name: "x"})
+	assert.ErrorIs(t, err, xorm.ErrUnknownColumn)
+
+	// known names (any case) still work, zero values are written
+	cnt, err := testEngine.ID(1).Cols("Name", "age").Update(&UpdateStrictCols{Name: "y"})
+	assert.NoError(t, err)
+	assert.EqualValues(t, 1, cnt)
+
+	var got UpdateStrictCols
+	has, err := testEngine.ID(1).Get(&got)
+	assert.NoError(t, err)
+	assert.True(t, has)
+	assert.EqualValues(t, UpdateStrictCols{Id: 1, Name: "y", Age: 0}, got)
+}
+
+type StrictColsPartial struct {
+	Id   int64
+	Name string
+}
+
+func (StrictColsPartial) TableName() string { return "update_strict_cols" }
+
+func TestStrictColsCondBeanMustCols(t *testing.T) {
+	assert.NoError(t, PrepareEngine())
+	assertSync(t, new(UpdateStrictCols))
+	_, err := testEngine.Insert(&UpdateStrictCols{Name: "a", Age: 0})
+	assert.NoError(t, err)
+
+	testEngine.SetOptions(xorm.WithStrictCols(true))
+	defer testEngine.SetOptions(xorm.WithStrictCols(false))
+
+	// "age" only exists in the condition bean's table, which MustCols applies to
+	_, err = testEngine.MustCols("age").Update(&StrictColsPartial{Name: "b"}, &UpdateStrictCols{Id: 1})
+	assert.NoError(t, err)
+
+	// a name found in neither table is still rejected
+	_, err = testEngine.MustCols("nope").Update(&StrictColsPartial{Name: "c"}, &UpdateStrictCols{Id: 1})
+	assert.ErrorIs(t, err, xorm.ErrUnknownColumn)
+}
+
+func TestStrictColsMapUpdate(t *testing.T) {
+	assert.NoError(t, PrepareEngine())
+	assertSync(t, new(UpdateStrictCols))
+	_, err := testEngine.Insert(&UpdateStrictCols{Name: "a"})
+	assert.NoError(t, err)
+
+	testEngine.SetOptions(xorm.WithStrictCols(true))
+	defer testEngine.SetOptions(xorm.WithStrictCols(false))
+
+	_, err = testEngine.Table(new(UpdateStrictCols)).ID(1).Omit("nope").Update(map[string]any{"name": "x"})
+	assert.ErrorIs(t, err, xorm.ErrUnknownColumn)
+
+	_, err = testEngine.Table(new(UpdateStrictCols)).ID(1).Cols("nope").Update(map[string]any{"name": "x"})
+	assert.ErrorIs(t, err, xorm.ErrUnknownColumn)
+
+	// a table given by name has no column info, nothing to check
+	_, err = testEngine.Table("update_strict_cols").Where("id = ?", 1).Omit("nope").Update(map[string]any{"name": "x"})
+	assert.NoError(t, err)
+
+	cnt, err := testEngine.Table(new(UpdateStrictCols)).ID(1).Update(map[string]any{"name": "y"})
+	assert.NoError(t, err)
+	assert.EqualValues(t, 1, cnt)
+}
+
+func TestStrictColsInsert(t *testing.T) {
+	assert.NoError(t, PrepareEngine())
+	assertSync(t, new(UpdateStrictCols))
+
+	// disabled by default: the typo is silently ignored
+	_, err := testEngine.Cols("nme_x").Insert(&UpdateStrictCols{Name: "x"})
+	assert.NotErrorIs(t, err, xorm.ErrUnknownColumn)
+
+	testEngine.SetOptions(xorm.WithStrictCols(true))
+	defer testEngine.SetOptions(xorm.WithStrictCols(false))
+
+	_, err = testEngine.Cols("nme_x").Insert(&UpdateStrictCols{Name: "x"})
+	assert.ErrorIs(t, err, xorm.ErrUnknownColumn)
+
+	_, err = testEngine.Omit("nme_x").Insert(&UpdateStrictCols{Name: "x"})
+	assert.ErrorIs(t, err, xorm.ErrUnknownColumn)
+
+	_, err = testEngine.MustCols("nme_x").Insert(&UpdateStrictCols{Name: "x"})
+	assert.ErrorIs(t, err, xorm.ErrUnknownColumn)
+
+	// multiple structs
+	_, err = testEngine.Cols("nme_x").Insert(&[]UpdateStrictCols{{Name: "x"}, {Name: "y"}})
+	assert.ErrorIs(t, err, xorm.ErrUnknownColumn)
+
+	// valid names work
+	cnt, err := testEngine.Cols("name").Insert(&UpdateStrictCols{Name: "ok", Age: 3})
+	assert.NoError(t, err)
+	assert.EqualValues(t, 1, cnt)
+}

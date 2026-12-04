@@ -70,7 +70,9 @@ engine.Where(builder.Eq{"issue_id": 1, "comment_id": 0}).Get(&r)
 Things to watch out for:
 
 - `Cols` silently ignores names that do not match a column, so a typo
-  updates nothing for that column. Check the affected row count and tests.
+  updates nothing for that column. Enable `engine.SetOptions(xorm.WithStrictCols(true))`
+  to make `Update` and struct `Insert` return `xorm.ErrUnknownColumn` for
+  unknown names in `Cols`, `MustCols` and `Omit`.
 - A column tagged `updated` is always written with the current time. Use
   `NoAutoTime()` to avoid it.
 - `Update` on a bool field needs `UseBool` / `Cols` / `MustCols`.
