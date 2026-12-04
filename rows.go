@@ -58,9 +58,7 @@ func newRows(session *Session, bean any) (*Rows, error) {
 		} else {
 			// !oinume! Add "<col> IS NULL" to WHERE whatever condiBean is given.
 			// See https://gitea.com/xorm/xorm/issues/179
-			if col := table.DeletedColumn(); col != nil && !session.statement.GetUnscoped() { // tag "deleted" is enabled
-				autoCond = session.statement.CondDeleted(col)
-			}
+			autoCond = session.statement.CondNotDeleted(table) // tag "deleted" is enabled
 		}
 
 		sqlStr, args, err = rows.session.statement.GenFindSQL(autoCond)

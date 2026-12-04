@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"xorm.io/builder"
 	"xorm.io/xorm/caches"
 	"xorm.io/xorm/schemas"
 
@@ -370,4 +371,64 @@ func TestTruncate(t *testing.T) {
 	has, err := testEngine.ID(1).Get(&user2)
 	assert.NoError(t, err)
 	assert.False(t, has)
+}
+
+type SoftDeleteCondItem struct {
+	Id      int64
+	Name    string
+	Deleted time.Time `xorm:"deleted"`
+}
+
+type SoftDeleteCondNoDeleted struct {
+	Id   int64
+	Name string
+}
+
+func TestSoftDeleteCond(t *testing.T) {
+	assert.NoError(t, PrepareEngine())
+	assertSync(t, new(SoftDeleteCondItem))
+
+	_, err := testEngine.Insert(&SoftDeleteCondItem{Name: "a"}, &SoftDeleteCondItem{Name: "b"})
+	assert.NoError(t, err)
+	_, err = testEngine.ID(2).Delete(new(SoftDeleteCondItem))
+	assert.NoError(t, err)
+
+	cond, err := testEngine.SoftDeleteCond(new(SoftDeleteCondItem))
+	assert.NoError(t, err)
+
+	// Unscoped disables the automatic condition, the helper adds it back
+	var list []SoftDeleteCondItem
+	assert.NoError(t, testEngine.Unscoped().Where(cond).Find(&list))
+	assert.Len(t, list, 1)
+	assert.EqualValues(t, "a", list[0].Name)
+
+	all := make([]SoftDeleteCondItem, 0)
+	assert.NoError(t, testEngine.Unscoped().Find(&all))
+	assert.Len(t, all, 2)
+
+	// qualified with a table alias
+	cond, err = testEngine.SoftDeleteCond(new(SoftDeleteCondItem), "t")
+	assert.NoError(t, err)
+	sql, args, err := builder.ToSQL(cond)
+	assert.NoError(t, err)
+	assert.Contains(t, sql, testEngine.Quote("t")+"."+testEngine.Quote("deleted"))
+	assert.NotEmpty(t, args)
+
+	// table without a "deleted" column gives an empty condition
+	assertSync(t, new(SoftDeleteCondNoDeleted))
+	cond, err = testEngine.SoftDeleteCond(new(SoftDeleteCondNoDeleted))
+	assert.NoError(t, err)
+	assert.False(t, cond.IsValid())
+
+	// usable on a session without disturbing the pending statement
+	session := testEngine.NewSession()
+	defer session.Close()
+	session.Unscoped().Where("name = ?", "b")
+	cond, err = session.SoftDeleteCond(new(SoftDeleteCondItem))
+	assert.NoError(t, err)
+	assert.True(t, cond.IsValid())
+	list = nil
+	assert.NoError(t, session.Find(&list))
+	assert.Len(t, list, 1)
+	assert.EqualValues(t, "b", list[0].Name)
 }

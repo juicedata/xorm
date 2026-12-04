@@ -632,8 +632,8 @@ func (statement *Statement) MergeConds(bean any) error {
 				return err
 			}
 			statement.cond = statement.cond.And(autoCond)
-		} else if col := statement.RefTable.DeletedColumn(); col != nil && !statement.unscoped {
-			statement.cond = statement.cond.And(statement.CondDeleted(col))
+		} else if cond := statement.CondNotDeleted(statement.RefTable); cond != nil {
+			statement.cond = statement.cond.And(cond)
 		}
 	}
 
@@ -743,16 +743,37 @@ func (statement *Statement) joinColumns(cols []*schemas.Column, includeTableName
 	return strings.Join(colnames, ", ")
 }
 
+// CondNotDeleted returns the condition that excludes the soft deleted records
+// of table. It returns nil if the statement is unscoped or the table has no
+// "deleted" column, i.e. when no condition has to be added.
+func (statement *Statement) CondNotDeleted(table *schemas.Table) builder.Cond {
+	if table == nil || statement.unscoped {
+		return nil
+	}
+	if col := table.DeletedColumn(); col != nil {
+		return statement.CondDeleted(col)
+	}
+	return nil
+}
+
 // CondDeleted returns the conditions whether a record is soft deleted.
 func (statement *Statement) CondDeleted(col *schemas.Column) builder.Cond {
-	colName := statement.quote(col.Name)
+	var prefix string
 	if len(statement.joins) > 0 {
-		var prefix string
 		if statement.TableAlias != "" {
 			prefix = statement.TableAlias
 		} else {
 			prefix = statement.TableName()
 		}
+	}
+	return statement.CondDeletedWithPrefix(col, prefix)
+}
+
+// CondDeletedWithPrefix is like CondDeleted but qualifies the column with the
+// given table name or alias. An empty prefix leaves the column unqualified.
+func (statement *Statement) CondDeletedWithPrefix(col *schemas.Column, prefix string) builder.Cond {
+	colName := statement.quote(col.Name)
+	if prefix != "" {
 		colName = statement.quote(prefix) + "." + statement.quote(col.Name)
 	}
 	var cond builder.Cond

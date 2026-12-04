@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"time"
 
+	"xorm.io/builder"
 	"xorm.io/xorm/caches"
 	"xorm.io/xorm/contexts"
 	"xorm.io/xorm/dialects"
@@ -125,6 +126,7 @@ type EngineInterface interface {
 	Sync(...any) error
 	Sync2(...any) error
 	SyncWithOptions(SyncOptions, ...any) (*SyncResult, error)
+	SoftDeleteCond(bean any, tableAlias ...string) (builder.Cond, error)
 	StoreEngine(storeEngine string) *Session
 	TableInfo(bean any) (*schemas.Table, error)
 	TableName(any, ...bool) string

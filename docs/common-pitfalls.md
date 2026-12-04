@@ -86,7 +86,15 @@ engine.Where("deleted_at IS NULL OR deleted_at = ?", zeroTime)
 ```
 
 Queries built by xorm (`Get`, `Find`, `Update`, ...) already add the right
-condition; use `Unscoped()` to include soft deleted rows.
+condition; use `Unscoped()` to include soft deleted rows. For hand-written
+conditions, joins and sub queries get the same condition from
+`engine.SoftDeleteCond(new(MyTable), "alias")`:
+
+```go
+cond, err := engine.SoftDeleteCond(new(Issue), "issue")
+engine.Table("issue").Join("INNER", "repo", "repo.id = issue.repo_id").
+	Where(cond).Find(&list)
+```
 
 ## Database specific limits
 

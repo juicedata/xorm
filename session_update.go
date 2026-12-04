@@ -39,9 +39,9 @@ func (session *Session) genAutoCondEx(condiBean any, ignoreDeleted bool) (builde
 			eq[session.engine.Quote(k)] = v
 		}
 
-		if session.statement.RefTable != nil && !ignoreDeleted {
-			if col := session.statement.RefTable.DeletedColumn(); col != nil && !session.statement.GetUnscoped() { // tag "deleted" is enabled
-				return eq.And(session.statement.CondDeleted(col)), nil
+		if !ignoreDeleted {
+			if cond := session.statement.CondNotDeleted(session.statement.RefTable); cond != nil { // tag "deleted" is enabled
+				return eq.And(cond), nil
 			}
 		}
 		return eq, nil
@@ -184,9 +184,7 @@ func (session *Session) Update(bean any, condiBean ...any) (int64, error) {
 			hasUserCond = userCond != nil && userCond.IsValid()
 		}
 	} else if table != nil {
-		if col := table.DeletedColumn(); col != nil && !session.statement.GetUnscoped() { // tag "deleted" is enabled
-			autoCond = session.statement.CondDeleted(col)
-		}
+		autoCond = session.statement.CondNotDeleted(table) // tag "deleted" is enabled
 	}
 
 	if session.engine.options.RequireUpdateCond && !hasUserCond &&

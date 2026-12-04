@@ -140,9 +140,7 @@ func (session *Session) find(rowsSlicePtr any, condiBean ...any) error {
 				return err
 			}
 		} else {
-			if col := table.DeletedColumn(); col != nil && !session.statement.GetUnscoped() { // tag "deleted" is enabled
-				autoCond = session.statement.CondDeleted(col)
-			}
+			autoCond = session.statement.CondNotDeleted(table) // tag "deleted" is enabled
 		}
 	}
 

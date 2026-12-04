@@ -319,3 +319,31 @@ func TestUpdateWithVersion(t *testing.T) {
 	assert.NoError(t, s.writeVersionIncrSet(w, reflect.ValueOf(versioned{}), false))
 	assert.Equal(t, "", w.String())
 }
+
+func TestCondNotDeleted(t *testing.T) {
+	type soft struct {
+		ID      int64 `xorm:"pk"`
+		Deleted int64 `xorm:"deleted"`
+	}
+	type plain struct {
+		ID int64 `xorm:"pk"`
+	}
+
+	s := newTypedStatement(t, schemas.MYSQL)
+	assert.NoError(t, s.SetRefValue(reflect.ValueOf(soft{})))
+	cond := s.CondNotDeleted(s.RefTable)
+	assert.NotNil(t, cond)
+	sql, _, err := builder.ToSQL(cond)
+	assert.NoError(t, err)
+	assert.Equal(t, "`deleted`=? OR `deleted` IS NULL", sql)
+
+	// nil table or no "deleted" column: nothing to add
+	assert.Nil(t, s.CondNotDeleted(nil))
+	p := newTypedStatement(t, schemas.MYSQL)
+	assert.NoError(t, p.SetRefValue(reflect.ValueOf(plain{})))
+	assert.Nil(t, p.CondNotDeleted(p.RefTable))
+
+	// unscoped disables it
+	s.SetUnscoped()
+	assert.Nil(t, s.CondNotDeleted(s.RefTable))
+}
