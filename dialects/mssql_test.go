@@ -5,8 +5,12 @@
 package dialects
 
 import (
+	"context"
 	"reflect"
+	"strings"
 	"testing"
+
+	"xorm.io/xorm/schemas"
 )
 
 func TestParseMSSQL(t *testing.T) {
@@ -55,4 +59,72 @@ func TestMssqlAliasNumericToDecimal(t *testing.T) {
 			t.Errorf("Alias(%q) = %q, want %q", tt.in, got, tt.want)
 		}
 	}
+}
+
+func TestMssqlColumnCommentFeatures(t *testing.T) {
+	dialect := newTestMSSQL(t, "VARCHAR")
+	if !dialect.Features().ColumnSync.ColumnComment {
+		t.Fatal("mssql must enable ColumnComment")
+	}
+	if _, ok := dialect.(ColumnCommentModifier); !ok {
+		t.Fatal("mssql must implement ColumnCommentModifier so comment sync never rewrites the type")
+	}
+}
+
+func TestMssqlModifyColumnCommentSQL(t *testing.T) {
+	dialect := newTestMSSQL(t, "VARCHAR").(ColumnCommentModifier)
+
+	set := dialect.ModifyColumnCommentSQL("tbl", &schemas.Column{Name: "col", Comment: "it's"})
+	for _, want := range []string{"sp_updateextendedproperty", "sp_addextendedproperty", "N'it''s'", "N'MS_Description'", "@level1name = N'tbl'", "@level2name = N'col'"} {
+		if !strings.Contains(set, want) {
+			t.Errorf("set comment SQL missing %q:\n%s", want, set)
+		}
+	}
+	if strings.Contains(set, "ALTER") {
+		t.Errorf("comment-only SQL must not alter the column:\n%s", set)
+	}
+
+	drop := dialect.ModifyColumnCommentSQL("tbl", &schemas.Column{Name: "col"})
+	if !strings.Contains(drop, "sp_dropextendedproperty") || strings.Contains(drop, "sp_addextendedproperty") {
+		t.Errorf("empty comment must drop the property:\n%s", drop)
+	}
+}
+
+func TestMssqlAddColumnAndCreateTableCarryComments(t *testing.T) {
+	dialect := newTestMSSQL(t, "VARCHAR")
+
+	add := dialect.AddColumnSQL("tbl", &schemas.Column{Name: "col", SQLType: schemas.SQLType{Name: schemas.Int}, Comment: "hi"})
+	if !strings.Contains(add, "ADD") || !strings.Contains(add, "sp_addextendedproperty") {
+		t.Errorf("AddColumnSQL must add the comment:\n%s", add)
+	}
+	if plain := dialect.AddColumnSQL("tbl", &schemas.Column{Name: "col", SQLType: schemas.SQLType{Name: schemas.Int}}); strings.Contains(plain, "extendedproperty") {
+		t.Errorf("AddColumnSQL without a comment must not touch properties:\n%s", plain)
+	}
+
+	table := schemas.NewEmptyTable()
+	table.Name = "tbl"
+	table.AddColumn(&schemas.Column{Name: "a", SQLType: schemas.SQLType{Name: schemas.Int}, Comment: "first"})
+	table.AddColumn(&schemas.Column{Name: "b", SQLType: schemas.SQLType{Name: schemas.Int}, Comment: "second"})
+	create, _, err := dialect.CreateTableSQL(context.Background(), nil, table, "tbl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(create, "sp_addextendedproperty") != 2 {
+		t.Errorf("CreateTableSQL must add one property per commented column:\n%s", create)
+	}
+	// every column in one batch needs its own variable
+	if !strings.Contains(create, "@xorm_schema_0") || !strings.Contains(create, "@xorm_schema_1") {
+		t.Errorf("CreateTableSQL must use distinct variables per column:\n%s", create)
+	}
+}
+
+func newTestMSSQL(t *testing.T, defaultVarchar string) Dialect {
+	t.Helper()
+
+	dialect := QueryDialect(schemas.MSSQL)
+	if err := dialect.Init(&URI{DBType: schemas.MSSQL}); err != nil {
+		t.Fatalf("Init() error = %v", err)
+	}
+	dialect.SetParams(map[string]string{"DEFAULT_VARCHAR": defaultVarchar})
+	return dialect
 }

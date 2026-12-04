@@ -316,6 +316,9 @@ func (db *mssql) Features() *DialectFeatures {
 			// ALTER TABLE ... ALTER COLUMN for varchar widening.
 			TextFromVarchar:     true,
 			VarcharLengthChange: true,
+			// Column comments are stored as MS_Description extended
+			// properties and written by ModifyColumnCommentSQL.
+			ColumnComment: true,
 		},
 	}
 }
@@ -455,6 +458,54 @@ func (db *mssql) DropTableSQL(tableName string) (string, bool) {
 		"DROP TABLE \"%s\"", tableName, tableName), true
 }
 
+// mssqlCommentProperty is the extended property SSMS and most tools use as
+// the column description.
+const mssqlCommentProperty = "MS_Description"
+
+func mssqlStringLiteral(s string) string {
+	return "N'" + strings.ReplaceAll(s, "'", "''") + "'"
+}
+
+// columnCommentSQL renders an idempotent statement that sets (adds or
+// updates) or, for an empty comment, drops the MS_Description property of a
+// column. idx makes the declared variable unique so several statements can
+// share one batch.
+func (db *mssql) columnCommentSQL(tableName string, col *schemas.Column, idx int) string {
+	table := mssqlStringLiteral(tableName)
+	column := mssqlStringLiteral(col.Name)
+	variable := fmt.Sprintf("@xorm_schema_%d", idx)
+	exists := fmt.Sprintf("EXISTS (SELECT 1 FROM sys.extended_properties WHERE class = 1 AND name = N'%s' "+
+		"AND major_id = OBJECT_ID(%s) AND minor_id = (SELECT column_id FROM sys.columns "+
+		"WHERE object_id = OBJECT_ID(%s) AND name = %s))", mssqlCommentProperty, table, table, column)
+	target := fmt.Sprintf("@level0type = N'SCHEMA', @level0name = %s, @level1type = N'TABLE', @level1name = %s, "+
+		"@level2type = N'COLUMN', @level2name = %s", variable, table, column)
+
+	var b strings.Builder
+	fmt.Fprintf(&b, "DECLARE %s sysname = SCHEMA_NAME(); ", variable)
+	if col.Comment == "" {
+		fmt.Fprintf(&b, "IF %s EXEC sp_dropextendedproperty @name = N'%s', %s", exists, mssqlCommentProperty, target)
+		return b.String()
+	}
+	value := mssqlStringLiteral(col.Comment)
+	fmt.Fprintf(&b, "IF %s EXEC sp_updateextendedproperty @name = N'%s', @value = %s, %s ELSE EXEC sp_addextendedproperty @name = N'%s', @value = %s, %s",
+		exists, mssqlCommentProperty, value, target, mssqlCommentProperty, value, target)
+	return b.String()
+}
+
+// ModifyColumnCommentSQL changes only the column comment, never its type
+// (implements ColumnCommentModifier).
+func (db *mssql) ModifyColumnCommentSQL(tableName string, col *schemas.Column) string {
+	return db.columnCommentSQL(tableName, col, 0)
+}
+
+func (db *mssql) AddColumnSQL(tableName string, col *schemas.Column) string {
+	sql := db.Base.AddColumnSQL(tableName, col)
+	if col.Comment != "" {
+		sql += "; " + db.columnCommentSQL(tableName, col, 0)
+	}
+	return sql
+}
+
 func (db *mssql) ModifyColumnSQL(tableName string, col *schemas.Column) string {
 	// ALTER COLUMN does not accept a DEFAULT clause on mssql (defaults are
 	// separate constraints), so render the definition without it.
@@ -486,9 +537,11 @@ func (db *mssql) GetColumns(queryer core.Queryer, ctx context.Context, tableName
 	s := `select a.name as name, b.name as ctype,a.max_length,a.precision,a.scale,a.is_nullable as nullable,
 		  "default_is_null" = (CASE WHEN c.text is null THEN 1 ELSE 0 END),
 	      replace(replace(isnull(c.text,''),'(',''),')','') as vdefault,
-		  ISNULL(p.is_primary_key, 0), a.is_identity as is_identity, a.collation_name
+		  ISNULL(p.is_primary_key, 0), a.is_identity as is_identity, a.collation_name,
+		  CAST(ep.value AS NVARCHAR(MAX)) as comment
           from sys.columns a
 		  left join sys.types b on a.user_type_id=b.user_type_id
+		  left join sys.extended_properties ep on ep.class = 1 and ep.major_id = a.object_id and ep.minor_id = a.column_id and ep.name = '` + mssqlCommentProperty + `'
           left join sys.syscomments c on a.default_object_id=c.id
 		  LEFT OUTER JOIN (SELECT i.object_id, ic.column_id, i.is_primary_key
 			FROM sys.indexes i
@@ -507,10 +560,10 @@ func (db *mssql) GetColumns(queryer core.Queryer, ctx context.Context, tableName
 	colSeq := make([]string, 0)
 	for rows.Next() {
 		var name, ctype, vdefault string
-		var collation *string
+		var collation, comment *string
 		var maxLen, precision, scale int64
 		var nullable, isPK, defaultIsNull, isIncrement bool
-		err = rows.Scan(&name, &ctype, &maxLen, &precision, &scale, &nullable, &defaultIsNull, &vdefault, &isPK, &isIncrement, &collation)
+		err = rows.Scan(&name, &ctype, &maxLen, &precision, &scale, &nullable, &defaultIsNull, &vdefault, &isPK, &isIncrement, &collation, &comment)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -534,6 +587,9 @@ func (db *mssql) GetColumns(queryer core.Queryer, ctx context.Context, tableName
 		}
 		if collation != nil {
 			col.Collation = *collation
+		}
+		if comment != nil {
+			col.Comment = *comment
 		}
 		switch ct {
 		case "DATETIMEOFFSET":
@@ -701,6 +757,14 @@ func (db *mssql) CreateTableSQL(ctx context.Context, queryer core.Queryer, table
 	}
 
 	b.WriteString(")")
+
+	for i, colName := range table.ColumnsSeq() {
+		col := table.GetColumn(colName)
+		if col.Comment != "" {
+			b.WriteString("; ")
+			b.WriteString(db.columnCommentSQL(tableName, col, i))
+		}
+	}
 
 	return b.String(), true, nil
 }

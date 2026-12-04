@@ -296,7 +296,7 @@ func TestDBVersion(t *testing.T) {
 
 func TestGetColumnsComment(t *testing.T) {
 	switch testEngine.Dialect().URI().DBType {
-	case schemas.POSTGRES, schemas.MYSQL:
+	case schemas.POSTGRES, schemas.MYSQL, schemas.MSSQL:
 	default:
 		t.Skip()
 		return
@@ -350,7 +350,7 @@ func TestColumnCommentUpdate(t *testing.T) {
 	assert.NoError(t, testEngine.Sync2(new(TestCommentUpdate2))) // modify table column comment
 
 	switch testEngine.Dialect().URI().DBType {
-	case schemas.POSTGRES, schemas.MYSQL: // only postgres / mysql dialect implement the feature of modify comment in postgres.ModifyColumnSQL
+	case schemas.POSTGRES, schemas.MYSQL, schemas.MSSQL: // dialects that implement modifying a column comment
 	default:
 		t.Skip()
 		return
