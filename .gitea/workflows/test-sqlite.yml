@@ -32,7 +32,18 @@ jobs:
         run: make test-sqlite3
       - name: test sqlite3 with cache
         run: TEST_CACHE_ENABLE=true make test-sqlite3
-  
+      - name: Check combined coverage
+        run: |
+          make coverage
+          grep -E '^xorm[.]io/xorm/session_insert[.]go:.* [1-9][0-9]*$' sqlite3.always.false.coverage.out
+          awk '
+            FNR == 1 { next }
+            FILENAME != "coverage.all" { expected += $3; next }
+            seen[$1]++ || $1 ~ /^xorm[.]io\/xorm\/tests\// { exit 1 }
+            { actual += $3 }
+            END { if (actual != expected) exit 1 }
+          ' cover.out sqlite3.*.coverage.out coverage.all
+
   govulncheck_job:
     runs-on: ubuntu-latest
     name: Run govulncheck
