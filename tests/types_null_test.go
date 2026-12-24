@@ -260,7 +260,7 @@ func TestNullStructIterate(t *testing.T) {
 	assertSync(t, new(NullStruct))
 
 	if true {
-		err := testEngine.Where("`age` IS NOT NULL").OrderBy("age").Iterate(new(NullStruct),
+		err := testEngine.Where("`age` IS NOT NULL").OrderBy("`age`").Iterate(new(NullStruct),
 			func(i int, bean any) error {
 				nultype := bean.(*NullStruct)
 				t.Log(i, nultype)

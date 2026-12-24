@@ -69,6 +69,12 @@ func (statement *Statement) writeJoinTable(buf *builder.BytesWriter, join join) 
 	default:
 		tbName := dialects.FullTableName(statement.dialect, statement.tagParser.GetTableMapper(), join.table, true)
 		if !utils.IsSubQuery(tbName) {
+			if statement.dialect.URI().DBType == schemas.ORACLE {
+				fields := strings.Fields(tbName)
+				if len(fields) == 3 && strings.EqualFold(fields[1], "AS") {
+					tbName = fields[0] + " " + fields[2]
+				}
+			}
 			var sb strings.Builder
 			if err := statement.dialect.Quoter().QuoteTo(&sb, tbName); err != nil {
 				return err

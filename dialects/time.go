@@ -35,6 +35,9 @@ func FormatColumnTime(dialect Dialect, dbLocation *time.Location, col *schemas.C
 
 	switch col.SQLType.Name {
 	case schemas.Date:
+		if dialect != nil && dialect.URI().DBType == schemas.ORACLE {
+			return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, tmZone), nil
+		}
 		return t.Format("2006-01-02"), nil
 	case schemas.Time:
 		layout := "15:04:05"
@@ -44,6 +47,18 @@ func FormatColumnTime(dialect Dialect, dbLocation *time.Location, col *schemas.C
 		}
 		return t.Format(layout), nil
 	case schemas.DateTime, schemas.TimeStamp:
+		if dialect != nil && dialect.URI().DBType == schemas.ORACLE {
+			// Oracle rounds native binds; match the truncation used by formatted binds.
+			precision := col.Length
+			if precision <= 0 {
+				precision = 6 // Oracle's default TIMESTAMP precision.
+			}
+			unit := time.Nanosecond
+			for ; precision < 9; precision++ {
+				unit *= 10
+			}
+			return t.Truncate(unit), nil
+		}
 		layout := "2006-01-02 15:04:05"
 		if col.Length > 0 {
 			// we can use int(...) casting here as it's very unlikely to a huge sized field

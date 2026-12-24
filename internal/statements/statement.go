@@ -353,6 +353,9 @@ func (statement *Statement) GenUniqueSQL() []string {
 	tbName := statement.TableName()
 	for _, index := range statement.RefTable.Indexes {
 		if index.Type == schemas.UniqueType {
+			if statement.dialect.URI().DBType == schemas.ORACLE && index.Equal(&schemas.Index{Type: schemas.UniqueType, Cols: statement.RefTable.PrimaryKeys}) {
+				continue // Oracle already enforces this index through the primary key.
+			}
 			sql := statement.dialect.CreateIndexSQL(tbName, index)
 			sqls = append(sqls, sql)
 		}
@@ -604,6 +607,16 @@ func (statement *Statement) buildConds2(table *schemas.Table, bean any,
 			continue
 		}
 
+		if statement.dialect.URI().DBType == schemas.ORACLE && val != nil {
+			switch col.SQLType.Name {
+			case schemas.Text, schemas.MediumText, schemas.LongText, schemas.Json:
+				conds = append(conds, builder.Expr("DBMS_LOB.COMPARE("+colName+", TO_CLOB(?)) = 0", val))
+				continue
+			case schemas.Blob, schemas.MediumBlob, schemas.LongBlob, schemas.TinyBlob:
+				conds = append(conds, builder.Expr("DBMS_LOB.COMPARE("+colName+", TO_BLOB(?)) = 0", val))
+				continue
+			}
+		}
 		conds = append(conds, builder.Eq{colName: val})
 	}
 
@@ -656,17 +669,24 @@ func (statement *Statement) ConvertSQLOrArgs(sqlOrArgs ...any) (string, []any, e
 
 func (statement *Statement) formatTimeArg(arg any) (any, bool) {
 	const timeFormat = "2006-01-02 15:04:05"
+	format := func(t time.Time) any {
+		t = t.In(statement.defaultTimeZone)
+		if statement.dialect.URI().DBType == schemas.ORACLE {
+			return t
+		}
+		return t.Format(timeFormat)
+	}
 	if arg == nil {
 		return nil, false
 	}
 	if v, ok := arg.(time.Time); ok {
-		return v.In(statement.defaultTimeZone).Format(timeFormat), true
+		return format(v), true
 	}
 	if v, ok := arg.(*time.Time); ok {
 		if v == nil {
 			return nil, true
 		}
-		return v.In(statement.defaultTimeZone).Format(timeFormat), true
+		return format(*v), true
 	}
 
 	rv := reflect.ValueOf(arg)
@@ -684,7 +704,7 @@ func (statement *Statement) formatTimeArg(arg any) (any, bool) {
 	}
 	if rv.Type().ConvertibleTo(schemas.TimeType) {
 		converted := rv.Convert(schemas.TimeType).Interface().(time.Time)
-		return converted.In(statement.defaultTimeZone).Format(timeFormat), true
+		return format(converted), true
 	}
 	return nil, false
 }
@@ -706,7 +726,7 @@ func (statement *Statement) convertSQLOrArgs(sqlOrArgs ...any) (string, []any, e
 						// for nvarchar column on mssql, bytes have to be converted as ucs-2 external of driver
 						// for binary column, a string will be converted as bytes directly. So we have to
 						// convert bytes as string
-						if statement.dialect.URI().DBType == schemas.MSSQL {
+						if statement.dialect.URI().DBType == schemas.MSSQL || statement.dialect.URI().DBType == schemas.ORACLE {
 							newArgs = append(newArgs, string(r))
 						} else {
 							newArgs = append(newArgs, r)
@@ -780,6 +800,17 @@ func (statement *Statement) CondDeletedWithPrefix(col *schemas.Column, prefix st
 	switch {
 	case col.SQLType.IsNumeric():
 		cond = builder.Eq{colName: 0}
+	case statement.dialect.URI().DBType == schemas.ORACLE:
+		// Compare wall times without implicit session time zone or NLS conversions.
+		zero := utils.ZeroTime1
+		if col.SQLType.Name == schemas.TimeStamp || col.SQLType.Name == schemas.TimeStampz {
+			zone := statement.defaultTimeZone
+			if col.TimeZone != nil {
+				zone = col.TimeZone
+			}
+			zero = time.Unix(0, 0).In(zone).Format("2006-01-02 15:04:05")
+		}
+		cond = builder.Expr(colName+" = TO_TIMESTAMP(?, 'YYYY-MM-DD HH24:MI:SS')", zero)
 	case col.SQLType.Name == schemas.TimeStamp || col.SQLType.Name == schemas.TimeStampz:
 		tmZone := statement.defaultTimeZone
 		if col.TimeZone != nil {

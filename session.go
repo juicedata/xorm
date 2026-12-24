@@ -689,6 +689,10 @@ func (session *Session) convertBeanField(col *schemas.Column, fieldValue *reflec
 			}
 			pk := make(schemas.PK, len(table.PrimaryKeys))
 			pk[0], err = asKind(vv, reflect.TypeOf(scanResult))
+			// Oracle NUMBER values are scanned as strings to preserve precision.
+			if pk[0] == "0" && table.GetColumn(table.PrimaryKeys[0]).SQLType.IsNumeric() {
+				pk[0] = int64(0)
+			}
 			if err != nil {
 				return err
 			}

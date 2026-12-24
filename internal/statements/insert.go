@@ -45,6 +45,10 @@ func (statement *Statement) GenInsertSQL(colNames []string, args []any) (string,
 
 	hasInsertColumns := len(colNames) > 0
 	needSeq := len(table.AutoIncrement) > 0 && (statement.dialect.URI().DBType == schemas.ORACLE || statement.dialect.URI().DBType == schemas.DAMENG)
+	// Oracle forbids NEXTVAL alongside aggregates; use the column default.
+	if statement.dialect.URI().DBType == schemas.ORACLE && statement.Conds().IsValid() {
+		needSeq = false
+	}
 	if needSeq {
 		for _, col := range colNames {
 			if strings.EqualFold(col, table.AutoIncrement) {
@@ -262,11 +266,15 @@ func (statement *Statement) GenInsertMultipleMapSQL(columns []string, argss [][]
 		return "", nil, errors.New("batch insert don't support with where")
 	}
 
-	if _, err := buf.WriteString(") VALUES "); err != nil {
+	values, prefix, suffix, sep := ") VALUES ", "(", ")", ","
+	if statement.dialect.URI().DBType == schemas.ORACLE {
+		values, prefix, suffix, sep = ") ", "SELECT ", " FROM DUAL", " UNION ALL "
+	}
+	if _, err := buf.WriteString(values); err != nil {
 		return "", nil, err
 	}
 	for i, args := range argss {
-		if _, err := buf.WriteString("("); err != nil {
+		if _, err := buf.WriteString(prefix); err != nil {
 			return "", nil, err
 		}
 		if err := statement.WriteArgs(buf, args); err != nil {
@@ -281,11 +289,11 @@ func (statement *Statement) GenInsertMultipleMapSQL(columns []string, argss [][]
 				return "", nil, err
 			}
 		}
-		if _, err := buf.WriteString(")"); err != nil {
+		if _, err := buf.WriteString(suffix); err != nil {
 			return "", nil, err
 		}
 		if i < len(argss)-1 {
-			if _, err := buf.WriteString(","); err != nil {
+			if _, err := buf.WriteString(sep); err != nil {
 				return "", nil, err
 			}
 		}
@@ -313,7 +321,20 @@ func (statement *Statement) oracleWriteInsertMultiple(w *builder.BytesWriter, ta
 		return err
 	}
 
+	// Oracle advances NEXTVAL once per source row, not per INTO clause.
+	sequence := false
 	for _, cols := range colMultiPlaces {
+		if strings.Contains(cols, ".nextval") {
+			sequence = len(colMultiPlaces) > 1
+			break
+		}
+	}
+	for i, cols := range colMultiPlaces {
+		if sequence {
+			if _, err := fmt.Fprintf(w, " WHEN rn = %d THEN", i+1); err != nil {
+				return err
+			}
+		}
 		if _, err := fmt.Fprint(w, " INTO "); err != nil {
 			return err
 		}
@@ -334,6 +355,10 @@ func (statement *Statement) oracleWriteInsertMultiple(w *builder.BytesWriter, ta
 		}
 	}
 
+	if sequence {
+		_, err := fmt.Fprintf(w, " SELECT LEVEL rn FROM DUAL CONNECT BY LEVEL <= %d", len(colMultiPlaces))
+		return err
+	}
 	if _, err := fmt.Fprint(w, " SELECT 1 FROM DUAL"); err != nil {
 		return err
 	}

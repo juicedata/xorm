@@ -24,6 +24,10 @@ func (statement *Statement) writeDeleteOrder(w *builder.BytesWriter) error {
 			return errors.New("Delete with Limit start is unsupported")
 		}
 		limitNValue := *statement.LimitN
+		if statement.dialect.URI().DBType == schemas.ORACLE {
+			_, err := fmt.Fprintf(w, " FETCH FIRST %d ROWS ONLY", limitNValue)
+			return err
+		}
 		if _, err := fmt.Fprintf(w, " LIMIT %d", limitNValue); err != nil {
 			return err
 		}
@@ -61,7 +65,7 @@ func (statement *Statement) writeOrderCond(orderCondWriter *builder.BytesWriter,
 		}
 		orderCondWriter.Append(orderSQLWriter.Args()...)
 		return nil
-	case schemas.SQLITE:
+	case schemas.SQLITE, schemas.ORACLE:
 		if statement.cond.IsValid() {
 			if _, err := fmt.Fprint(orderCondWriter, " AND "); err != nil {
 				return err
@@ -71,7 +75,15 @@ func (statement *Statement) writeOrderCond(orderCondWriter *builder.BytesWriter,
 				return err
 			}
 		}
-		if _, err := fmt.Fprintf(orderCondWriter, "rowid IN (SELECT rowid FROM %s%s)", tableName, orderSQLWriter.String()); err != nil {
+		if _, err := fmt.Fprintf(orderCondWriter, "rowid IN (SELECT rowid FROM %s", tableName); err != nil {
+			return err
+		}
+		if statement.dialect.URI().DBType == schemas.ORACLE {
+			if err := statement.writeWhere(orderCondWriter); err != nil {
+				return err
+			}
+		}
+		if _, err := fmt.Fprintf(orderCondWriter, "%s)", orderSQLWriter.String()); err != nil {
 			return err
 		}
 		orderCondWriter.Append(orderSQLWriter.Args()...)

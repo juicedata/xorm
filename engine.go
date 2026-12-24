@@ -761,14 +761,34 @@ func (engine *Engine) dumpTables(ctx context.Context, tables []*schemas.Table, w
 								}
 							}
 						}
+					case dstDialect.URI().DBType == schemas.ORACLE && dstTable.Columns()[i].SQLType.IsTime():
+						t, err := time.Parse(time.RFC3339Nano, s.String)
+						if err != nil {
+							return err
+						}
+						if _, err := fmt.Fprintf(w, "TIMESTAMP '%s'", t.Format("2006-01-02 15:04:05.999999999")); err != nil {
+							return err
+						}
 					case dstDialect.URI().DBType == schemas.DAMENG || dstDialect.URI().DBType == schemas.ORACLE:
-						if dstTable.Columns()[i].SQLType.IsBlob() {
+						switch {
+						case dstTable.Columns()[i].SQLType.IsBlob():
 							// ORACLE/DAMENG uses HEXTORAW
 							if _, err := fmt.Fprintf(w, "HEXTORAW('%x')", s.String); err != nil {
 								return err
 							}
-						} else {
-							// ORACLE/DAMENG concatentates strings in multiple ways but uses CHAR and has CONCAT
+						case dstDialect.URI().DBType == schemas.ORACLE:
+							text := strings.ReplaceAll(s.String, "'", "''")
+							text = controlCharactersRe.ReplaceAllStringFunc(text, func(chars string) string {
+								var b strings.Builder
+								for _, c := range chars {
+									fmt.Fprintf(&b, "' || CHR(%d) || '", c)
+								}
+								return b.String()
+							})
+							if _, err := fmt.Fprintf(w, "'%s'", text); err != nil {
+								return err
+							}
+						default:
 							// (NOTE: a NUL byte in a text segment will fail)
 							if err := writeConcatWithChar(w, s.String); err != nil {
 								return err

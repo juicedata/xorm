@@ -335,6 +335,9 @@ func (statement *Statement) writeUpdateTableName(updateWriter *builder.BytesWrit
 	case schemas.MSSQL:
 		_, err := fmt.Fprint(updateWriter, " ", statement.TableAlias)
 		return err
+	case schemas.ORACLE:
+		_, err := fmt.Fprint(updateWriter, " ", tableName, " ", statement.TableAlias)
+		return err
 	default:
 		_, err := fmt.Fprint(updateWriter, " ", tableName, " AS ", statement.TableAlias)
 		return err
@@ -410,7 +413,7 @@ func (statement *Statement) writeUpdateLimit(updateWriter *builder.BytesWriter, 
 	case schemas.MYSQL:
 		_, err := fmt.Fprintf(updateWriter, " LIMIT %d", limitValue)
 		return err
-	case schemas.SQLITE:
+	case schemas.SQLITE, schemas.ORACLE:
 		if err := statement.writeWhereOrAnd(updateWriter, cond.IsValid()); err != nil {
 			return err
 		}
@@ -421,6 +424,10 @@ func (statement *Statement) writeUpdateLimit(updateWriter *builder.BytesWriter, 
 			return err
 		}
 		if err := statement.writeOrderBys(updateWriter); err != nil {
+			return err
+		}
+		if statement.dialect.URI().DBType == schemas.ORACLE {
+			_, err := fmt.Fprintf(updateWriter, " FETCH FIRST %d ROWS ONLY)", limitValue)
 			return err
 		}
 		_, err := fmt.Fprintf(updateWriter, " LIMIT %d)", limitValue)
@@ -597,6 +604,9 @@ func (statement *Statement) writeSetColumns(colNames []string, args []any) func(
 				tbName := statement.TableAlias
 				if tbName == "" {
 					tbName = statement.TableName()
+					if statement.dialect.URI().DBType == schemas.ORACLE {
+						tbName = statement.quote(tbName)
+					}
 				}
 				if _, err := fmt.Fprint(w, tbName, ".", colName); err != nil {
 					return err

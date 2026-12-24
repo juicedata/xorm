@@ -269,7 +269,7 @@ func TestCountStructWithDecimal(t *testing.T) {
 
 	// Expected SQL: SELECT count(*) FROM `product_count` WHERE price>?
 	// Wrong SQL: SELECT count(*) FROM `product_count` WHERE price>? AND `price`=?
-	total, err := testEngine.Where(builder.Gt{"price": decimal.NewFromInt(1)}).Count(new(ProductCount))
+	total, err := testEngine.Where(builder.Gt{testEngine.Quote("price"): decimal.NewFromInt(1)}).Count(new(ProductCount))
 	assert.NoError(t, err)
 	assert.Equal(t, int64(1), total)
 }

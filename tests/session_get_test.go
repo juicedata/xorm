@@ -162,9 +162,12 @@ func TestGetVar(t *testing.T) {
 	assert.Equal(t, "1.5", fmt.Sprintf("%.1f", money))
 
 	var money2 float64
-	if testEngine.Dialect().URI().DBType == schemas.MSSQL {
+	switch testEngine.Dialect().URI().DBType {
+	case schemas.MSSQL:
 		has, err = testEngine.SQL("SELECT TOP 1 `money` FROM " + testEngine.Quote(testEngine.TableName("get_var", true))).Get(&money2)
-	} else {
+	case schemas.ORACLE:
+		has, err = testEngine.SQL("SELECT `money` FROM `get_var` FETCH FIRST 1 ROW ONLY").Get(&money2)
+	default:
 		has, err = testEngine.SQL("SELECT `money` FROM " + testEngine.Quote(testEngine.TableName("get_var", true)) + " LIMIT 1").Get(&money2)
 	}
 	assert.NoError(t, err)
@@ -193,9 +196,9 @@ func TestGetVar(t *testing.T) {
 		assert.NoError(t, err)
 		assert.Equal(t, true, has)
 		assert.Equal(t, 5, len(valuesInter))
-		assert.EqualValues(t, 1, valuesInter["id"])
+		assertInterfaceNumber(t, 1, valuesInter["id"])
 		assert.Equal(t, "hi", fmt.Sprintf("%s", valuesInter["msg"]))
-		assert.EqualValues(t, 28, valuesInter["age"])
+		assertInterfaceNumber(t, 28, valuesInter["age"])
 		assert.Equal(t, "1.5", fmt.Sprintf("%v", valuesInter["money"]))
 	}
 
@@ -513,13 +516,13 @@ func TestGetDeletedColumnForNonStruct(t *testing.T) {
 	assert.NoError(t, err)
 
 	var id int64
-	has, err := testEngine.Table(new(DeletedGetStruct)).Select("id").Get(&id)
+	has, err := testEngine.Table(new(DeletedGetStruct)).Select("`id`").Get(&id)
 	assert.NoError(t, err)
 	assert.False(t, has)
 	assert.EqualValues(t, 0, id)
 
 	var ids []int64
-	err = testEngine.Table(new(DeletedGetStruct)).Select("id").Limit(10).Find(&ids)
+	err = testEngine.Table(new(DeletedGetStruct)).Select("`id`").Limit(10).Find(&ids)
 	assert.NoError(t, err)
 	assert.Empty(t, ids)
 }
@@ -1074,7 +1077,7 @@ func TestGetBytesVars(t *testing.T) {
 	type MyID int64
 	var myID MyID
 
-	has, err = testEngine.Table("get_bytes_vars").Select("id").Desc("id").Get(&myID)
+	has, err = testEngine.Table("get_bytes_vars").Select("`id`").Desc("id").Get(&myID)
 	assert.NoError(t, err)
 	assert.True(t, has)
 	assert.EqualValues(t, gbv.Id, myID)
@@ -1111,7 +1114,7 @@ func TestGetStructWithDecimal(t *testing.T) {
 	// Expected SQL: SELECT `uid`, `price` FROM `product_get` WHERE price>? LIMIT 1
 	// Wrong SQL: SELECT `uid`, `price` FROM `product_get` WHERE price>? AND `price`=? LIMIT 1
 	product := new(ProductGet)
-	exist, err := testEngine.Where(builder.Gt{"price": decimal.NewFromInt(1)}).Get(product)
+	exist, err := testEngine.Where(builder.Gt{testEngine.Quote("price"): decimal.NewFromInt(1)}).Get(product)
 	assert.NoError(t, err)
 	assert.True(t, exist)
 }

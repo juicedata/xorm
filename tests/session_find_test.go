@@ -252,7 +252,7 @@ func TestOrder(t *testing.T) {
 	assert.NoError(t, err)
 
 	users = make([]Userinfo, 0)
-	err = testEngine.OrderBy("CASE WHEN username LIKE ? THEN 0 ELSE 1 END DESC", "a").Find(&users)
+	err = testEngine.OrderBy("CASE WHEN `username` LIKE ? THEN 0 ELSE 1 END DESC", "a").Find(&users)
 	assert.NoError(t, err)
 }
 
@@ -289,7 +289,7 @@ func TestOrderSameMapper(t *testing.T) {
 	assertSync(t, new(Userinfo))
 
 	users := make([]Userinfo, 0)
-	err := testEngine.OrderBy("id desc").Find(&users)
+	err := testEngine.OrderBy("`id` desc").Find(&users)
 	assert.NoError(t, err)
 
 	users2 := make([]Userinfo, 0)
@@ -1285,9 +1285,9 @@ func TestBuilderDialect(t *testing.T) {
 
 	tbName := testEngine.TableName(new(TestBuilderDialectFoo), dialect == builder.POSTGRES)
 
-	inner := builder.Dialect(dialect).Select("*").From(tbName).Where(builder.Eq{"age": 20})
+	inner := builder.Dialect(dialect).Select("*").From(testEngine.Quote(tbName)).Where(builder.Eq{testEngine.Quote("age"): 20})
 	result := make([]*TestBuilderDialect, 0, 10)
-	err := testEngine.Table("test_builder_dialect").Where(builder.Eq{"age2": 2}).Join("INNER", inner, "test_builder_dialect_foo.dialect_id = test_builder_dialect.id").Find(&result)
+	err := testEngine.Table("test_builder_dialect").Where(builder.Eq{testEngine.Quote("age2"): 2}).Join("INNER", inner, "`test_builder_dialect_foo`.`dialect_id` = `test_builder_dialect`.`id`").Find(&result)
 	assert.NoError(t, err)
 }
 
@@ -1304,7 +1304,7 @@ func TestFindInMaxID(t *testing.T) {
 
 	var res []TestFindInMaxId
 	tableName := testEngine.TableName("test_find_in_max_id", true)
-	err := testEngine.In("id", builder.Select("max(id)").From(testEngine.Quote(tableName))).Find(&res)
+	err := testEngine.In("id", builder.Select("max("+testEngine.Quote("id")+")").From(testEngine.Quote(tableName))).Find(&res)
 	assert.NoError(t, err)
 }
 
@@ -1339,7 +1339,7 @@ func TestFindStructWithDecimal(t *testing.T) {
 	// Expected SQL: SELECT `uid`, `price` FROM `product_find` WHERE price>?
 	// Wrong SQL: SELECT `uid`, `price` FROM `product_find` WHERE price>? AND `price`=?
 	products := make([]*ProductFind, 0)
-	err = testEngine.Where(builder.Gt{"price": decimal.NewFromInt(1)}).Find(&products)
+	err = testEngine.Where(builder.Gt{testEngine.Quote("price"): decimal.NewFromInt(1)}).Find(&products)
 	assert.NoError(t, err)
 	assert.Equal(t, int(1), len(products))
 }

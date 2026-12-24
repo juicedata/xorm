@@ -348,7 +348,7 @@ func TestWriteUpdate(t *testing.T) {
 		{schemas.MYSQL, "UPDATE `TestTable` SET `Caption` = ?, `Latitude` = `Latitude` + ?, `Longitude` = `Longitude` - ?, `Code1` = Code2 WHERE (ID=?) ORDER BY ID LIMIT 1", []any{"z", 1, 2, 1}, false},
 		{schemas.POSTGRES, `UPDATE "TestTable" SET "Caption" = ?, "Latitude" = "Latitude" + ?, "Longitude" = "Longitude" - ?, "Code1" = Code2 WHERE (ID=?) AND CTID IN (SELECT CTID FROM "TestTable" WHERE (ID=?) ORDER BY ID LIMIT 1)`, []any{"z", 1, 2, 1, 1}, false},
 		{schemas.MSSQL, "UPDATE [TestTable] SET [Caption] = ?, [Latitude] = [Latitude] + ?, [Longitude] = [Longitude] - ?, [Code1] = Code2 FROM [TestTable] WHERE ID IN (SELECT TOP (1) ID FROM [TestTable] WHERE (ID=?) ORDER BY ID)", []any{"z", 1, 2, 1}, false},
-		{schemas.ORACLE, "", nil, true},
+		{schemas.ORACLE, `UPDATE "TestTable" SET "Caption" = ?, "Latitude" = "Latitude" + ?, "Longitude" = "Longitude" - ?, "Code1" = Code2 WHERE (ID=?) AND rowid IN (SELECT rowid FROM "TestTable" WHERE (ID=?) ORDER BY ID FETCH FIRST 1 ROWS ONLY)`, []any{"z", 1, 2, 1, 1}, false},
 	}
 	for _, tt := range tests {
 		t.Run(string(tt.db), func(t *testing.T) {

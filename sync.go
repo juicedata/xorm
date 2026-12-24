@@ -688,6 +688,9 @@ func (session *Session) SyncWithOptions(opts SyncOptions, beans ...any) (*SyncRe
 
 		// drop indices that exist in orig and new table schema but are not equal
 		for name, index := range syncTable.Indexes {
+			if engine.dialect.URI().DBType == schemas.ORACLE && index.Equal(&schemas.Index{Type: schemas.UniqueType, Cols: oriTable.PrimaryKeys}) {
+				continue
+			}
 			var oriIndex *schemas.Index
 			for name2, index2 := range oriTable.Indexes {
 				if index.Equal(index2) {

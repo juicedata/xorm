@@ -134,7 +134,7 @@ func (AfterLoadSessionTable) TableName() string {
 
 func (t *AfterLoadSessionTable) AfterLoad(sess *xorm.Session) {
 	var target AfterLoadSessionTarget
-	if _, err := sess.Where("name = ?", "second").Get(&target); err != nil {
+	if _, err := sess.Where("`name` = ?", "second").Get(&target); err != nil {
 		t.LastSQL = err.Error()
 		return
 	}

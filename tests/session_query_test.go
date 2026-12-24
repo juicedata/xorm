@@ -6,6 +6,7 @@ package tests
 
 import (
 	"bytes"
+	"fmt"
 	"strconv"
 	"testing"
 	"time"
@@ -82,6 +83,16 @@ func toBool(i any) bool {
 	return false
 }
 
+func assertInterfaceNumber(t *testing.T, want, got any) {
+	t.Helper()
+	// Oracle NUMBER is returned as text to retain all significant digits.
+	if testEngine.Dialect().URI().DBType == schemas.ORACLE {
+		assert.Equal(t, fmt.Sprint(want), got)
+		return
+	}
+	assert.EqualValues(t, want, got)
+}
+
 func TestQueryInterface(t *testing.T) {
 	assert.NoError(t, PrepareEngine())
 
@@ -107,10 +118,10 @@ func TestQueryInterface(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, 1, len(records))
 	assert.Equal(t, 5, len(records[0]))
-	assert.EqualValues(t, int64(1), records[0]["id"])
+	assertInterfaceNumber(t, int64(1), records[0]["id"])
 	assert.Equal(t, "hi", records[0]["msg"])
-	assert.EqualValues(t, 28, records[0]["age"])
-	assert.EqualValues(t, 1.5, records[0]["money"])
+	assertInterfaceNumber(t, 28, records[0]["age"])
+	assertInterfaceNumber(t, 1.5, records[0]["money"])
 	createdAt, ok := records[0]["created"].(time.Time)
 	assert.True(t, ok)
 	assert.False(t, createdAt.IsZero())
@@ -258,13 +269,13 @@ func TestQueryInterfaceNoParam(t *testing.T) {
 	records, err := testEngine.Table("get_var5").Limit(1).QueryInterface()
 	assert.NoError(t, err)
 	assert.EqualValues(t, 1, len(records))
-	assert.EqualValues(t, 1, records[0]["id"])
+	assertInterfaceNumber(t, 1, records[0]["id"])
 	assert.False(t, toBool(records[0]["msg"]))
 
 	records, err = testEngine.Table("get_var5").Where(builder.Eq{"`id`": 1}).QueryInterface()
 	assert.NoError(t, err)
 	assert.EqualValues(t, 1, len(records))
-	assert.EqualValues(t, 1, records[0]["id"])
+	assertInterfaceNumber(t, 1, records[0]["id"])
 	assert.False(t, toBool(records[0]["msg"]))
 }
 
@@ -415,7 +426,7 @@ func TestQueryBLOBInMySQL(t *testing.T) {
 	}()
 
 	{
-		records, err := testEngine.QueryInterface("select avatar from " + testEngine.Quote(testEngine.TableName("avatar", true)))
+		records, err := testEngine.QueryInterface("select `avatar` from " + testEngine.Quote(testEngine.TableName("avatar", true)))
 		assert.NoError(t, err)
 		for i, record := range records {
 			bs := record["avatar"].([]byte)

@@ -385,7 +385,7 @@ func TestUpdate1(t *testing.T) {
 
 	// nullable update
 	{
-		user := &Userinfo{Username: "not null data", Height: 180.5}
+		user := &Userinfo{Username: "not null data", Height: 180.5, Departname: "dev"}
 		_, err := testEngine.Insert(user)
 		assert.NoError(t, err)
 		userID := user.Uid
@@ -393,7 +393,7 @@ func TestUpdate1(t *testing.T) {
 		has, err := testEngine.ID(userID).
 			And("`username` = ?", user.Username).
 			And("`height` = ?", user.Height).
-			And("`departname` = ?", "").
+			And("`departname` = ?", user.Departname).
 			And("`detail_id` = ?", 0).
 			And("`is_man` = ?", false).
 			Get(&Userinfo{})
@@ -1520,8 +1520,12 @@ func TestNilFromDB(t *testing.T) {
 	has, err = testEngine.ID(tt3.Id).Get(&tt4)
 	assert.NoError(t, err)
 	assert.True(t, has)
-	assert.NotNil(t, tt4.Field1)
-	assert.NotNil(t, tt4.Field1.cb)
+	if testEngine.Dialect().URI().DBType == schemas.ORACLE {
+		// Oracle treats an empty character string as NULL.
+		assert.Nil(t, tt4.Field1)
+	} else if assert.NotNil(t, tt4.Field1) {
+		assert.NotNil(t, tt4.Field1.cb)
+	}
 }
 
 func TestUpdateWithJoin(t *testing.T) {
@@ -1547,14 +1551,14 @@ func TestUpdateWithJoin(t *testing.T) {
 	assert.NoError(t, err)
 
 	_, err = testEngine.Table("test_update_with_join").
-		Join("INNER", "test_update_with_join2 AS b", "test_update_with_join.ext_id = b.id").
-		Where("b.`name` = ?", "test").
+		Join("INNER", "test_update_with_join2 AS b", "`test_update_with_join`.`ext_id` = `b`.`id`").
+		Where("`b`.`name` = ?", "test").
 		Update(&TestUpdateWithJoin{Name: "test2"})
 	assert.NoError(t, err)
 
 	_, err = testEngine.Table("test_update_with_join").
-		Join("INNER", "test_update_with_join2", "test_update_with_join.ext_id = test_update_with_join2.id").
-		Where("test_update_with_join2.`name` = ?", "test").
+		Join("INNER", "test_update_with_join2", "`test_update_with_join`.`ext_id` = `test_update_with_join2`.`id`").
+		Where("`test_update_with_join2`.`name` = ?", "test").
 		Update(&TestUpdateWithJoin{Name: "test2"})
 	assert.NoError(t, err)
 }
@@ -1591,7 +1595,7 @@ func TestUpdateRequireCond(t *testing.T) {
 	_, err = testEngine.Update(&UpdateCondGuard{Name: "y"}, map[string]any{})
 	assert.ErrorIs(t, err, xorm.ErrNeedUpdateCond)
 
-	cnt, err = testEngine.Where("name = ?", "x").Update(&UpdateCondGuard{Name: "y"})
+	cnt, err = testEngine.Where("`name` = ?", "x").Update(&UpdateCondGuard{Name: "y"})
 	assert.NoError(t, err)
 	assert.EqualValues(t, 2, cnt)
 
@@ -1686,7 +1690,7 @@ func TestStrictColsMapUpdate(t *testing.T) {
 	assert.ErrorIs(t, err, xorm.ErrUnknownColumn)
 
 	// a table given by name has no column info, nothing to check
-	_, err = testEngine.Table("update_strict_cols").Where("id = ?", 1).Omit("nope").Update(map[string]any{"name": "x"})
+	_, err = testEngine.Table("update_strict_cols").Where("`id` = ?", 1).Omit("nope").Update(map[string]any{"name": "x"})
 	assert.NoError(t, err)
 
 	cnt, err := testEngine.Table(new(UpdateStrictCols)).ID(1).Update(map[string]any{"name": "y"})

@@ -160,11 +160,7 @@ func (session *Session) Update(bean any, condiBean ...any) (int64, error) {
 			if err != nil {
 				return 0, err
 			}
-			if session.engine.dialect.URI().DBType == schemas.ORACLE {
-				args = append(args, t)
-			} else {
-				args = append(args, val)
-			}
+			args = append(args, val)
 
 			colName := col.Name
 			if isStruct {

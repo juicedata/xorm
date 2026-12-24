@@ -1,0 +1,42 @@
+name: test oracle
+on:
+  push:
+    branches:
+      - main
+      - v1
+  pull_request:
+  merge_group:
+
+jobs:
+  test-oracle:
+    name: test oracle
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: 'go.mod'
+      - name: test oracle
+        env:
+          TEST_ORACLE_HOST: oracle:1521
+          TEST_ORACLE_DBNAME: xorm_testing
+          TEST_ORACLE_USERNAME: my_user
+          TEST_ORACLE_PASSWORD: xorm_Oracle_pass1
+        run: TEST_CACHE_ENABLE=true make test-oracle
+
+    services:
+      oracle:
+        image: gvenzl/oracle-free:23-slim-faststart
+        env:
+          ORACLE_PASSWORD: xorm_Oracle_pass1
+          ORACLE_DATABASE: xorm_testing
+          APP_USER: my_user
+          APP_USER_PASSWORD: xorm_Oracle_pass1
+        ports:
+          - 1521:1521
+        # The PDB can be open before the listener accepts application logins.
+        options: >-
+          --health-cmd 'healthcheck.sh && echo exit | sqlplus -L -s $APP_USER/$APP_USER_PASSWORD@//localhost:1521/$ORACLE_DATABASE'
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 15

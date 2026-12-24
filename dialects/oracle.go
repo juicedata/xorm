@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"xorm.io/xorm/core"
+	"xorm.io/xorm/internal/utils"
 	"xorm.io/xorm/schemas"
 )
 
@@ -529,7 +530,7 @@ func (db *oracle) SetParams(params map[string]string) {
 }
 
 func (db *oracle) Version(ctx context.Context, queryer core.Queryer) (*schemas.Version, error) {
-	rows, err := queryer.QueryContext(ctx, "select * from v$version where banner like 'Oracle%'")
+	rows, err := queryer.QueryContext(ctx, "select banner from v$version where banner like 'Oracle%'")
 	if err != nil {
 		return nil, err
 	}
@@ -568,15 +569,21 @@ func (db *oracle) SQLType(c *schemas.Column) string {
 			c.Default = "0"
 		}
 		res = "NUMBER(1,0)"
-	case schemas.Bit, schemas.TinyInt, schemas.SmallInt, schemas.MediumInt, schemas.Int, schemas.Integer, schemas.BigInt, schemas.Serial, schemas.BigSerial:
+	case schemas.Bit, schemas.TinyInt, schemas.SmallInt, schemas.MediumInt, schemas.Int, schemas.Integer, schemas.BigInt, schemas.Serial, schemas.BigSerial,
+		schemas.UnsignedBit, schemas.UnsignedTinyInt, schemas.UnsignedSmallInt, schemas.UnsignedMediumInt, schemas.UnsignedInt, schemas.UnsignedBigInt:
+		if c.Length > 38 {
+			return "NUMBER"
+		}
 		res = "NUMBER"
+	case schemas.Uuid:
+		return "VARCHAR2(36)"
 	case schemas.Binary, schemas.VarBinary, schemas.Blob, schemas.TinyBlob, schemas.MediumBlob, schemas.LongBlob, schemas.Bytea:
 		return schemas.Blob
 	case schemas.Time, schemas.DateTime, schemas.TimeStamp:
 		res = schemas.TimeStamp
 	case schemas.TimeStampz:
 		res = "TIMESTAMP WITH TIME ZONE"
-	case schemas.Float, schemas.Double, schemas.Numeric, schemas.Decimal:
+	case schemas.Float, schemas.UnsignedFloat, schemas.Double, schemas.Numeric, schemas.Decimal:
 		res = "NUMBER"
 	case schemas.Text, schemas.MediumText, schemas.LongText, schemas.Json:
 		res = "CLOB"
@@ -599,7 +606,7 @@ func (db *oracle) SQLType(c *schemas.Column) string {
 
 func (db *oracle) ColumnTypeKind(t string) int {
 	switch strings.ToUpper(t) {
-	case "DATE":
+	case "DATE", "TIMESTAMP", "TIMESTAMPDTY":
 		return schemas.TIME_TYPE
 	case "CHAR", "NCHAR", "VARCHAR", "VARCHAR2", "NVARCHAR2", "LONG", "CLOB", "NCLOB":
 		return schemas.TEXT_TYPE
@@ -625,6 +632,11 @@ func (db *oracle) DropTableSQL(tableName string) (string, bool) {
 	return fmt.Sprintf("DROP TABLE \"%s\"", tableName), false
 }
 
+func (db *oracle) ModifyColumnSQL(tableName string, col *schemas.Column) string {
+	s, _ := ColumnString(db, col, false, false)
+	return fmt.Sprintf("ALTER TABLE %s MODIFY %s", db.Quoter().Quote(tableName), s)
+}
+
 func (db *oracle) CreateTableSQL(ctx context.Context, queryer core.Queryer, table *schemas.Table, tableName string) (string, bool, error) {
 	sql := "CREATE TABLE "
 	if tableName == "" {
@@ -638,12 +650,19 @@ func (db *oracle) CreateTableSQL(ctx context.Context, queryer core.Queryer, tabl
 
 	for _, colName := range table.ColumnsSeq() {
 		col := table.GetColumn(colName)
-		/*if col.IsPrimaryKey && len(pkList) == 1 {
-			sql += col.String(b.dialect)
-		} else {*/
+		if col.IsAutoIncrement && col.DefaultIsEmpty {
+			// Map inserts may not have a bean from which to infer the sequence.
+			copy := *col
+			copy.DefaultIsEmpty = false
+			copy.Default = utils.SeqName(tableName) + ".nextval"
+			col = &copy
+		} else if col.SQLType.IsTime() && len(col.Default) >= 21 && col.Default[0] == '\'' && col.Default[5] == '-' {
+			copy := *col
+			copy.Default = "TIMESTAMP " + col.Default
+			col = &copy
+		}
 		s, _ := ColumnString(db, col, false, false)
 		sql += s
-		// }
 		sql = strings.TrimSpace(sql)
 		sql += ", "
 	}
@@ -709,8 +728,11 @@ func (db *oracle) IsColumnExist(queryer core.Queryer, ctx context.Context, table
 
 func (db *oracle) GetColumns(queryer core.Queryer, ctx context.Context, tableName string) ([]string, map[string]*schemas.Column, error) {
 	args := []any{tableName}
-	s := "SELECT column_name,data_default,data_type,data_length,data_precision,data_scale," +
-		"nullable FROM USER_TAB_COLUMNS WHERE table_name = :1"
+	s := `SELECT c.column_name,c.data_default,c.data_type,c.data_length,c.data_precision,c.data_scale,
+		c.nullable, CASE WHEN EXISTS (SELECT 1 FROM user_constraints k JOIN user_cons_columns p
+		ON k.constraint_name=p.constraint_name WHERE k.constraint_type='P' AND k.table_name=c.table_name
+		AND p.column_name=c.column_name) THEN 1 ELSE 0 END
+		FROM USER_TAB_COLUMNS c WHERE c.table_name = :1 ORDER BY c.column_id`
 
 	rows, err := queryer.QueryContext(ctx, s, args...)
 	if err != nil {
@@ -725,18 +747,24 @@ func (db *oracle) GetColumns(queryer core.Queryer, ctx context.Context, tableNam
 		col.Indexes = make(map[string]int)
 
 		var colName, colDefault, nullable, dataType, dataPrecision, dataScale *string
-		var dataLen int64
+		var dataLen, primary int64
 
 		err = rows.Scan(&colName, &colDefault, &dataType, &dataLen, &dataPrecision,
-			&dataScale, &nullable)
+			&dataScale, &nullable, &primary)
 		if err != nil {
 			return nil, nil, err
 		}
 
 		col.Name = strings.Trim(*colName, `" `)
+		col.IsPrimaryKey = primary == 1
+		col.DefaultIsEmpty = colDefault == nil
 		if colDefault != nil {
-			col.Default = *colDefault
-			col.DefaultIsEmpty = false
+			col.Default = strings.TrimSpace(*colDefault)
+			if strings.HasSuffix(strings.ToUpper(strings.ReplaceAll(col.Default, `"`, "")), utils.SeqName(tableName)+".NEXTVAL") {
+				col.IsAutoIncrement = true
+				col.Default = ""
+				col.DefaultIsEmpty = true
+			}
 		}
 
 		if *nullable == "Y" {
@@ -790,12 +818,20 @@ func (db *oracle) GetColumns(queryer core.Queryer, ctx context.Context, tableNam
 			return nil, nil, fmt.Errorf("Unknown colType %v %v", *dataType, col.SQLType)
 		}
 
-		col.Length = dataLen
-
-		if col.SQLType.IsText() || col.SQLType.IsTime() {
-			if !col.DefaultIsEmpty {
-				col.Default = "'" + col.Default + "'"
+		// DATA_LENGTH is storage in bytes, not timestamp or numeric precision.
+		switch dt {
+		case "NUMBER":
+			if dataPrecision != nil {
+				col.Length, _ = strconv.ParseInt(*dataPrecision, 10, 64)
 			}
+			if dataScale != nil {
+				col.Length2, _ = strconv.ParseInt(*dataScale, 10, 64)
+			}
+		case "TIMESTAMP":
+			col.Length = len1
+			col.Default = strings.TrimPrefix(col.Default, "TIMESTAMP ")
+		case "VARCHAR2", "NVARCHAR2", "CHAR", "NCHAR", "RAW":
+			col.Length = dataLen
 		}
 		cols[col.Name] = col
 		colSeq = append(colSeq, col.Name)
@@ -836,7 +872,9 @@ func (db *oracle) GetTables(queryer core.Queryer, ctx context.Context) ([]*schem
 func (db *oracle) GetIndexes(queryer core.Queryer, ctx context.Context, tableName string) (map[string]*schemas.Index, error) {
 	args := []any{tableName}
 	s := "SELECT t.column_name,i.uniqueness,i.index_name FROM user_ind_columns t,user_indexes i " +
-		"WHERE t.index_name = i.index_name and t.table_name = i.table_name and t.table_name =:1"
+		"WHERE t.index_name = i.index_name and t.table_name = i.table_name and t.table_name =:1 " +
+		"AND NOT EXISTS (SELECT 1 FROM user_constraints c WHERE c.index_name=i.index_name AND c.constraint_type IN ('P','U')) " +
+		"ORDER BY i.index_name, t.column_position"
 
 	rows, err := queryer.QueryContext(ctx, s, args...)
 	if err != nil {
@@ -970,4 +1008,11 @@ func (o *oci8Driver) Parse(driverName, dataSourceName string) (*URI, error) {
 
 type oracleDriver struct {
 	godrorDriver
+}
+
+func (o *oracleDriver) GenScanResult(colType string) (any, error) {
+	if colType == "TimeStampDTY" || colType == "TIMESTAMP" {
+		return &sql.NullTime{}, nil
+	}
+	return o.godrorDriver.GenScanResult(colType)
 }

@@ -47,7 +47,7 @@ func TestIssue2571ContextCacheFindWithJoin(t *testing.T) {
 
 	build := func() *xorm.Session {
 		return sess.Table(new(Issue2571Foo)).Alias("t").
-			Join("LEFT", "issue2571_ext", "issue2571_ext.foo_id = t.id").
+			Join("LEFT", "issue2571_ext", "`issue2571_ext`.`foo_id` = `t`.`id`").
 			ContextCache(cache)
 	}
 

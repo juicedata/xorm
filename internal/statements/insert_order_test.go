@@ -79,7 +79,7 @@ func TestGenInsertSQLOracleSeqVariants(t *testing.T) {
 	s.Where("name=?", "x").SetExpr("name", "'e'")
 	sql, args, err = s.GenInsertSQL([]string{"name"}, []any{"n"})
 	assert.NoError(t, err)
-	assert.Contains(t, sql, "SELECT ?,SEQ_AUTO_BEAN.nextval,'e' FROM")
+	assert.Contains(t, sql, "SELECT ?,'e' FROM")
 	assert.Equal(t, []any{"n", "x"}, args)
 }
 

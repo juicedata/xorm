@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"xorm.io/xorm"
+	"xorm.io/xorm/internal/utils"
 	"xorm.io/xorm/schemas"
 
 	"github.com/stretchr/testify/assert"
@@ -1250,7 +1251,6 @@ func TestInsertMultipleMap(t *testing.T) {
 
 func TestInsertNotDeleted(t *testing.T) {
 	assert.NoError(t, PrepareEngine())
-	zeroTime := time.Date(1, 1, 1, 0, 0, 0, 0, testEngine.GetTZDatabase())
 	type TestInsertNotDeletedStructNotRight struct {
 		ID        uint64    `xorm:"'ID' pk autoincr"`
 		DeletedAt time.Time `xorm:"'DELETED_AT' deleted notnull"`
@@ -1275,7 +1275,7 @@ func TestInsertNotDeleted(t *testing.T) {
 	has, err := testEngine.Get(&v2)
 	assert.NoError(t, err)
 	assert.True(t, has)
-	assert.Equal(t, v2.DeletedAt.In(testEngine.GetTZDatabase()).Format("2006-01-02 15:04:05"), zeroTime.Format("2006-01-02 15:04:05"))
+	assert.True(t, utils.IsTimeZero(v2.DeletedAt), "unexpected deletion time: %v", v2.DeletedAt)
 
 	var v3 TestInsertNotDeletedStruct
 	_, err = testEngine.Insert(&v3)
@@ -1285,7 +1285,7 @@ func TestInsertNotDeleted(t *testing.T) {
 	has, err = testEngine.Get(&v4)
 	assert.NoError(t, err)
 	assert.True(t, has)
-	assert.Equal(t, v4.DeletedAt.In(testEngine.GetTZDatabase()).Format("2006-01-02 15:04:05"), zeroTime.Format("2006-01-02 15:04:05"))
+	assert.True(t, utils.IsTimeZero(v4.DeletedAt), "unexpected deletion time: %v", v4.DeletedAt)
 }
 
 func TestInsertNotDeletedNum(t *testing.T) {

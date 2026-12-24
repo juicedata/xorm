@@ -81,12 +81,12 @@ func TestDialectGeneratedSQL(t *testing.T) {
 			autoIncr:  "IDENTITY", sqlTypeID: "BIGINT", sqlTypeName: "VARCHAR(20)",
 		},
 		schemas.ORACLE: {
-			create:    `CREATE TABLE "user" ("id" NUMBER NOT NULL, "name" VARCHAR2(20) NULL, PRIMARY KEY ( "id" ))`,
+			create:    `CREATE TABLE "user" ("id" NUMBER DEFAULT SEQ_USER.nextval NOT NULL, "name" VARCHAR2(20) NULL, PRIMARY KEY ( "id" ))`,
 			drop:      `DROP TABLE "user"`,
 			createIdx: `CREATE INDEX "IDX_user_n" ON "user" ("name")`,
 			dropIdx:   `DROP INDEX "IDX_user_n"`,
 			add:       `ALTER TABLE "user" ADD "name" VARCHAR2(20) NULL`,
-			modify:    `ALTER TABLE "user" MODIFY COLUMN "name" VARCHAR2(20) NULL`,
+			modify:    `ALTER TABLE "user" MODIFY "name" VARCHAR2(20) NULL`,
 			autoIncr:  "AUTO_INCREMENT", sqlTypeID: "NUMBER", sqlTypeName: "VARCHAR2(20)",
 		},
 		schemas.DAMENG: {
@@ -327,6 +327,9 @@ func TestDriverGenScanResult(t *testing.T) {
 	check("mssql", map[string]any{
 		"VARCHAR": nullStr(nil), "INT": nullI32(nil), "BIGINT": nullI64(nil), "DATE": nullTime(nil),
 		"FLOAT": nullF64(nil), "NVARCHAR": nullStr(nil),
+	})
+	check("oracle", map[string]any{
+		"TimeStampDTY": nullTime(nil), "NUMBER": nullStr(nil), "BLOB": raw(nil),
 	})
 	check("godror", map[string]any{
 		"VARCHAR": nullStr(nil), "NUMBER": nullStr(nil), "DATE": nullTime(nil), "BLOB": raw(nil),

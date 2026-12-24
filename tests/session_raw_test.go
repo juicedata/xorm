@@ -96,14 +96,14 @@ func TestExecCustomTypes(t *testing.T) {
 
 	assert.NoError(t, testEngine.Sync2(new(UserinfoExec)))
 
-	res, err := testEngine.Exec("INSERT INTO "+testEngine.TableName("`userinfo_exec`", true)+" (uid, name,data) VALUES (?, ?, ?)",
+	res, err := testEngine.Exec("INSERT INTO "+testEngine.TableName("`userinfo_exec`", true)+" (`uid`, `name`,`data`) VALUES (?, ?, ?)",
 		1, "user", ConversionData{"data"})
 	assert.NoError(t, err)
 	cnt, err := res.RowsAffected()
 	assert.NoError(t, err)
 	assert.EqualValues(t, 1, cnt)
 
-	results, err := testEngine.QueryString("select * from " + testEngine.TableName("userinfo_exec", true))
+	results, err := testEngine.QueryString("select * from " + testEngine.TableName("`userinfo_exec`", true))
 	assert.NoError(t, err)
 	assert.EqualValues(t, 1, len(results))
 	id, err := strconv.Atoi(results[0]["uid"])

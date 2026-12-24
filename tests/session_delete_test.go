@@ -423,7 +423,7 @@ func TestSoftDeleteCond(t *testing.T) {
 	// usable on a session without disturbing the pending statement
 	session := testEngine.NewSession()
 	defer session.Close()
-	session.Unscoped().Where("name = ?", "b")
+	session.Unscoped().Where("`name` = ?", "b")
 	cond, err = session.SoftDeleteCond(new(SoftDeleteCondItem))
 	assert.NoError(t, err)
 	assert.True(t, cond.IsValid())

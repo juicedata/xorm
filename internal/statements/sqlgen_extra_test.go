@@ -183,6 +183,13 @@ func TestCondDeleted(t *testing.T) {
 	assert.Equal(t, "`deleted`=? OR `deleted` IS NULL", sql)
 	assert.Equal(t, []any{0}, args)
 
+	s = newTypedStatement(t, schemas.ORACLE)
+	assert.NoError(t, s.SetRefValue(reflect.ValueOf(softNotNull{})))
+	sql, args, err = builder.ToSQL(s.CondDeleted(s.RefTable.DeletedColumn()))
+	assert.NoError(t, err)
+	assert.Contains(t, sql, `"deleted" = TO_TIMESTAMP(?, 'YYYY-MM-DD HH24:MI:SS')`)
+	assert.Equal(t, []any{"0001-01-01 00:00:00"}, args)
+
 	s = newTypedStatement(t, schemas.MYSQL)
 	assert.NoError(t, s.SetRefValue(reflect.ValueOf(softTime{})))
 	sql, _, err = builder.ToSQL(s.CondDeleted(s.RefTable.DeletedColumn()))
@@ -257,6 +264,15 @@ func TestWriteInsertMultiple(t *testing.T) {
 	w = builder.NewWriter()
 	assert.NoError(t, s.WriteInsertMultiple(w, "tbl", cols, []string{"?,?", "?,?"}))
 	assert.Equal(t, `INSERT ALL INTO "tbl" ("a","b") VALUES (?,?) INTO "tbl" ("a","b") VALUES (?,?) SELECT 1 FROM DUAL`, w.String())
+
+	w = builder.NewWriter()
+	assert.NoError(t, s.WriteInsertMultiple(w, "tbl", cols, []string{"SEQ_TBL.nextval, ?", "SEQ_TBL.nextval, ?"}))
+	assert.Equal(t, `INSERT ALL WHEN rn = 1 THEN INTO "tbl" ("a","b") VALUES (SEQ_TBL.nextval, ?) WHEN rn = 2 THEN INTO "tbl" ("a","b") VALUES (SEQ_TBL.nextval, ?) SELECT LEVEL rn FROM DUAL CONNECT BY LEVEL <= 2`, w.String())
+
+	sql, args, err := s.GenInsertMultipleMapSQL(cols, [][]any{{"1", "a"}, {"2", "b"}})
+	assert.NoError(t, err)
+	assert.Equal(t, `INSERT INTO "TestTable" ("a","b") SELECT ?,? FROM DUAL UNION ALL SELECT ?,? FROM DUAL`, sql)
+	assert.Equal(t, []any{"1", "a", "2", "b"}, args)
 }
 
 func TestGenInsertMapSQLExpr(t *testing.T) {

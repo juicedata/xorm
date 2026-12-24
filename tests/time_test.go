@@ -584,7 +584,8 @@ func TestTimestamp(t *testing.T) {
 		assertSync(t, new(TimestampStruct))
 
 		d1 := TimestampStruct{
-			InsertTime: time.Now(),
+			// The discarded digits would round the value up in Oracle TIMESTAMP(6).
+			InsertTime: time.Date(2026, 12, 24, 5, 58, 25, 54366885, time.Local),
 		}
 		cnt, err := testEngine.Insert(&d1)
 		assert.NoError(t, err)
