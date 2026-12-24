@@ -1009,7 +1009,8 @@ func (db *postgres) ColumnTypeKind(t string) int {
 		return schemas.TIME_TYPE
 	case "VARCHAR", "TEXT":
 		return schemas.TEXT_TYPE
-	case "BIGINT", "BIGSERIAL", "SMALLINT", "SMALLSERIAL", "INT", "INT8", "INT4", "INTEGER", "SERIAL", "FLOAT", "FLOAT4", "REAL", "DOUBLE PRECISION":
+	case "BIGINT", "BIGSERIAL", "SMALLINT", "SMALLSERIAL", "INT", "INT2", "INT4", "INT8", "INTEGER", "SERIAL",
+		"FLOAT", "FLOAT4", "FLOAT8", "REAL", "DOUBLE PRECISION":
 		return schemas.NUMERIC_TYPE
 	case "BOOL":
 		return schemas.BOOL_TYPE
@@ -1665,10 +1666,10 @@ func (p *pqDriver) GenScanResult(colType string) (any, error) {
 	case "BIGINT", "BIGSERIAL", "INT8":
 		var s sql.NullInt64
 		return &s, nil
-	case "SMALLINT", "INT", "INT4", "INTEGER", "SERIAL":
+	case "SMALLINT", "INT", "INT2", "INT4", "INTEGER", "SERIAL":
 		var s sql.NullInt32
 		return &s, nil
-	case "FLOAT", "FLOAT4", "REAL", "DOUBLE PRECISION":
+	case "FLOAT", "FLOAT4", "FLOAT8", "REAL", "DOUBLE PRECISION":
 		var s sql.NullFloat64
 		return &s, nil
 	case "DATETIME", "TIMESTAMP":

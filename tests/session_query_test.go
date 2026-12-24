@@ -127,6 +127,18 @@ func TestQueryInterface(t *testing.T) {
 	assert.False(t, createdAt.IsZero())
 }
 
+func TestQueryInterfacePostgresNumbers(t *testing.T) {
+	assert.NoError(t, PrepareEngine())
+	if testEngine.Dialect().URI().DBType != schemas.POSTGRES {
+		t.Skip("PostgreSQL numeric types")
+	}
+
+	rows, err := testEngine.QueryInterface(`SELECT CAST(10 AS SMALLINT) AS status,
+		CAST(4294967296 AS BIGINT) AS id, CAST(12.5 AS DOUBLE PRECISION) AS price`)
+	assert.NoError(t, err)
+	assert.Equal(t, []map[string]any{{"status": int32(10), "id": int64(4294967296), "price": 12.5}}, rows)
+}
+
 func TestQueryNoParams(t *testing.T) {
 	assert.NoError(t, PrepareEngine())
 

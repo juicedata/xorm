@@ -9,6 +9,13 @@ import (
 	"xorm.io/xorm/schemas"
 )
 
+func TestPostgresNumericAliases(t *testing.T) {
+	d := openTestDialect(t, schemas.POSTGRES)
+	for _, name := range []string{"INT2", "INT4", "INT8", "FLOAT4", "FLOAT8"} {
+		assert.Equal(t, schemas.NUMERIC_TYPE, d.ColumnTypeKind(name), name)
+	}
+}
+
 func TestParsePostgres(t *testing.T) {
 	tests := []struct {
 		in       string

@@ -367,6 +367,8 @@ func TestDriverGenScanResult(t *testing.T) {
 		"FLOAT": nullF64(nil), "BLOB": raw(nil), "DECIMAL": nullStr(nil), "TEXT": nullStr(nil),
 	})
 	check("postgres", map[string]any{
+		"INT2": nullI32(nil), "INT4": nullI32(nil), "INT8": nullI64(nil),
+		"FLOAT4": nullF64(nil), "FLOAT8": nullF64(nil),
 		"VARCHAR": nullStr(nil), "INT": nullI32(nil), "BIGINT": nullI64(nil), "BOOL": nullBool(nil),
 		"TIMESTAMP": nullTime(nil), "FLOAT": nullF64(nil), "BLOB": raw(nil),
 	})
