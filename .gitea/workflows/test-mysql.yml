@@ -1,10 +1,11 @@
 name: test mysql
-on: 
+on:
   push:
     branches:
       - main
       - v1
   pull_request:
+  merge_group:
 
 jobs:
   test-mysql:

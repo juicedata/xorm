@@ -1,10 +1,11 @@
 name: test mariadb
-on: 
+on:
   push:
     branches:
       - main
       - v1
   pull_request:
+  merge_group:
 
 jobs:
   lint:
