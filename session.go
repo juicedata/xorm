@@ -460,9 +460,14 @@ func (session *Session) row2Slice(rows *core.Rows, fields []string, types []*sql
 
 	if scanResults == nil {
 		scanResults = make([]any, len(fields))
-		cells := make([]any, len(fields))
-		for i := range cells {
-			scanResults[i] = &cells[i]
+		// A hook or deferred map key may retain one cell without the rest of the row.
+		for i := range scanResults {
+			scanResults[i] = new(any)
+		}
+	} else {
+		// Some drivers leave the destination untouched for NULL values.
+		for _, cell := range scanResults {
+			*cell.(*any) = nil
 		}
 	}
 	// All destinations are *any, so engine.scan would never replace them.
