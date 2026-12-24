@@ -49,6 +49,26 @@ func TestCount(t *testing.T) {
 	assert.EqualValues(t, 1, total)
 }
 
+func TestFindAndCountGroupedJoin(t *testing.T) {
+	assert.NoError(t, PrepareEngine())
+	type GroupedItem struct {
+		ID int64 `xorm:"pk 'id'"`
+	}
+	assertSync(t, new(GroupedItem))
+	_, err := testEngine.Insert(&GroupedItem{ID: 1}, &GroupedItem{ID: 2})
+	assert.NoError(t, err)
+
+	// A full page forces FindAndCount to execute the count query for all three pairs.
+	var rows []GroupedItem
+	total, err := testEngine.Table(new(GroupedItem)).Alias("a").
+		Join("INNER", []any{new(GroupedItem), "b"}, "`a`.`id` <= `b`.`id`").
+		Select("`a`.`id`").GroupBy("`a`.`id`, `b`.`id`").Limit(1).
+		FindAndCount(&rows)
+	assert.NoError(t, err)
+	assert.Len(t, rows, 1)
+	assert.EqualValues(t, 3, total)
+}
+
 func TestSQLCount(t *testing.T) {
 	assert.NoError(t, PrepareEngine())
 

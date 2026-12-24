@@ -175,6 +175,9 @@ func (statement *Statement) GenCountSQL(beans ...any) (string, []any, error) {
 
 	var subQuerySelect string
 	switch {
+	case statement.GroupByStr != "" && selectSQL == "count(*)" && !statement.IsDistinct:
+		// Only the number of groups matters. Projecting joined keys can produce duplicate column names.
+		subQuerySelect = "1 AS " + statement.quote("xorm_group")
 	case statement.GroupByStr != "":
 		subQuerySelect = statement.GroupByStr
 	case distinctStar:

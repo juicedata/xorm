@@ -109,7 +109,24 @@ func TestGenCountSQL(t *testing.T) {
 	s = newTypedStatement(t, schemas.MYSQL)
 	sql, _, err = s.GroupBy("Code1").GenCountSQL()
 	assert.NoError(t, err)
-	assert.Equal(t, "SELECT count(*) FROM (SELECT Code1 FROM `TestTable` GROUP BY Code1) sub", sql)
+	assert.Equal(t, "SELECT count(*) FROM (SELECT 1 AS `xorm_group` FROM `TestTable` GROUP BY Code1) sub", sql)
+
+	s = newTypedStatement(t, schemas.MYSQL)
+	sql, _, err = s.GroupBy("a.id, b.id").Having("count(*) > 1").GenCountSQL()
+	assert.NoError(t, err)
+	assert.Equal(t, "SELECT count(*) FROM (SELECT 1 AS `xorm_group` FROM `TestTable` GROUP BY a.id, b.id HAVING count(*) > 1) sub", sql)
+
+	// Named counts need the original column, and DISTINCT must not collapse all groups.
+	s = newTypedStatement(t, schemas.MYSQL)
+	sql, _, err = s.Cols("Code1").GroupBy("Code1").GenCountSQL()
+	assert.NoError(t, err)
+	assert.Contains(t, sql, "count(`Code1`) FROM (SELECT Code1 FROM")
+
+	s = newTypedStatement(t, schemas.MYSQL)
+	s.Distinct("*")
+	sql, _, err = s.GroupBy("Code1").GenCountSQL()
+	assert.NoError(t, err)
+	assert.Contains(t, sql, "count(*) FROM (SELECT DISTINCT Code1 FROM")
 
 	// distinct on a column
 	s = newTypedStatement(t, schemas.MYSQL)
