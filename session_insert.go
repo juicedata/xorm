@@ -93,13 +93,19 @@ func (session *Session) insertMultipleStruct(rowsSlicePtr any) (int64, error) {
 		return 0, ErrTableNotFound
 	}
 
+	type writeback struct {
+		row       int
+		column    *schemas.Column
+		timestamp time.Time
+		version   bool
+	}
 	var (
-		table              = session.statement.RefTable
-		size               = sliceValue.Len()
-		colNames           []string
-		colMultiPlaces     []string
-		args               []any
-		autoInsertClosures []func(any)
+		table          = session.statement.RefTable
+		size           = sliceValue.Len()
+		colNames       []string
+		colMultiPlaces []string
+		args           []any
+		writebacks     []writeback
 	)
 
 	for i := 0; i < size; i++ {
@@ -167,18 +173,10 @@ func (session *Session) insertMultipleStruct(rowsSlicePtr any) (int64, error) {
 				}
 				args = append(args, val)
 
-				colName := col.Name
-				autoInsertClosures = append(autoInsertClosures, func(bean any) {
-					col := table.GetColumn(colName)
-					setColumnTime(bean, col, t)
-				})
+				writebacks = append(writebacks, writeback{row: i, column: col, timestamp: t})
 			case col.IsVersion && session.statement.CheckVersion:
 				args = append(args, 1)
-				colName := col.Name
-				autoInsertClosures = append(autoInsertClosures, func(bean any) {
-					col := table.GetColumn(colName)
-					setColumnInt(bean, col, 1)
-				})
+				writebacks = append(writebacks, writeback{row: i, column: col, version: true})
 			default:
 				arg, err := session.statement.Value2Interface(col, fieldValue)
 				if err != nil {
@@ -209,10 +207,12 @@ func (session *Session) insertMultipleStruct(rowsSlicePtr any) (int64, error) {
 
 	session.cacheInsert(tableName)
 
-	for i := 0; i < size; i++ {
-		elemValue := reflect.Indirect(sliceValue.Index(i)).Addr().Interface()
-		for _, closure := range autoInsertClosures {
-			closure(elemValue)
+	for _, update := range writebacks {
+		bean := reflect.Indirect(sliceValue.Index(update.row)).Addr().Interface()
+		if update.version {
+			setColumnInt(bean, update.column, 1)
+		} else {
+			setColumnTime(bean, update.column, update.timestamp)
 		}
 	}
 
