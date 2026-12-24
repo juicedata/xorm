@@ -49,51 +49,36 @@ func (statement *Statement) writeOrderCond(orderCondWriter *builder.BytesWriter,
 		return nil
 	}
 
+	var rowID string
 	switch statement.dialect.URI().DBType {
 	case schemas.POSTGRES:
-		if statement.cond.IsValid() {
-			if _, err := fmt.Fprint(orderCondWriter, " AND "); err != nil {
-				return err
-			}
-		} else {
-			if _, err := fmt.Fprint(orderCondWriter, " WHERE "); err != nil {
-				return err
-			}
-		}
-		if _, err := fmt.Fprintf(orderCondWriter, "ctid IN (SELECT ctid FROM %s%s)", tableName, orderSQLWriter.String()); err != nil {
-			return err
-		}
-		orderCondWriter.Append(orderSQLWriter.Args()...)
-		return nil
-	case schemas.SQLITE, schemas.ORACLE:
-		if statement.cond.IsValid() {
-			if _, err := fmt.Fprint(orderCondWriter, " AND "); err != nil {
-				return err
-			}
-		} else {
-			if _, err := fmt.Fprint(orderCondWriter, " WHERE "); err != nil {
-				return err
-			}
-		}
-		if _, err := fmt.Fprintf(orderCondWriter, "rowid IN (SELECT rowid FROM %s", tableName); err != nil {
-			return err
-		}
-		if statement.dialect.URI().DBType == schemas.ORACLE {
-			if err := statement.writeWhere(orderCondWriter); err != nil {
-				return err
-			}
-		}
-		if _, err := fmt.Fprintf(orderCondWriter, "%s)", orderSQLWriter.String()); err != nil {
-			return err
-		}
-		orderCondWriter.Append(orderSQLWriter.Args()...)
-		return nil
-		// TODO: how to handle delete limit on mssql?
+		rowID = "ctid"
+	case schemas.SQLITE, schemas.DAMENG, schemas.ORACLE:
+		rowID = "rowid"
 	case schemas.MSSQL:
 		return ErrNotImplemented
 	default:
 		return utils.WriteBuilder(orderCondWriter, orderSQLWriter)
 	}
+
+	join := " WHERE "
+	if statement.cond.IsValid() {
+		join = " AND "
+	}
+	if _, err := fmt.Fprintf(orderCondWriter, "%s%s IN (SELECT %s FROM %s", join, rowID, rowID, tableName); err != nil {
+		return err
+	}
+	// DM and Oracle must select the matching rows before sorting and limiting them.
+	if dbType := statement.dialect.URI().DBType; dbType == schemas.DAMENG || dbType == schemas.ORACLE {
+		if err := statement.writeWhere(orderCondWriter); err != nil {
+			return err
+		}
+	}
+	if err := utils.WriteBuilder(orderCondWriter, orderSQLWriter); err != nil {
+		return err
+	}
+	_, err := orderCondWriter.WriteString(")")
+	return err
 }
 
 func (statement *Statement) WriteDelete(realSQLWriter, deleteSQLWriter *builder.BytesWriter, nowTime func(*schemas.Column) (any, time.Time, error)) error {

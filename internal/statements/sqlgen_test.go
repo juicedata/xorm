@@ -271,6 +271,13 @@ func TestWriteDelete(t *testing.T) {
 	assert.NoError(t, s.WriteDelete(real, del, fakeNow))
 	assert.Equal(t, `DELETE FROM "TestTable" WHERE ctid IN (SELECT ctid FROM "TestTable" ORDER BY ID LIMIT 1)`, real.String())
 
+	s = newTypedStatement(t, schemas.DAMENG)
+	s.Where("ID>?", 1).OrderBy("ID").Limit(2)
+	real, del = builder.NewWriter(), builder.NewWriter()
+	assert.NoError(t, s.WriteDelete(real, del, fakeNow))
+	assert.Equal(t, `DELETE FROM "TestTable" WHERE (ID>?) AND rowid IN (SELECT rowid FROM "TestTable" WHERE (ID>?) ORDER BY ID LIMIT 2)`, real.String())
+	assert.Equal(t, []any{1, 1}, real.Args())
+
 	// limit with start is unsupported
 	s = newTypedStatement(t, schemas.MYSQL)
 	s.Limit(2, 3)
@@ -300,6 +307,15 @@ func TestWriteDeleteSoft(t *testing.T) {
 	real, del = builder.NewWriter(), builder.NewWriter()
 	assert.NoError(t, s.WriteDelete(real, del, fakeNow))
 	assert.Equal(t, "DELETE FROM `soft_del`", real.String())
+
+	s = newTypedStatement(t, schemas.DAMENG)
+	assert.NoError(t, s.SetRefValue(reflect.ValueOf(softDel{})))
+	s.Where("name=?", "a").OrderBy("ID").Limit(1)
+	real, del = builder.NewWriter(), builder.NewWriter()
+	assert.NoError(t, s.WriteDelete(real, del, fakeNow))
+	assert.Equal(t, `UPDATE "soft_del" SET "deleted" = ? WHERE (name=?) AND rowid IN (SELECT rowid FROM "soft_del" WHERE (name=?) ORDER BY ID LIMIT 1)`, real.String())
+	assert.Equal(t, []any{"NOW", "a", "a"}, real.Args())
+	assert.Equal(t, []any{"a"}, del.Args())
 }
 
 func TestGenInsertSQL(t *testing.T) {

@@ -3,7 +3,7 @@ module xorm.io/xorm
 go 1.20
 
 require (
-	gitee.com/travelliu/dm v1.8.11192
+	gitee.com/chunanyong/dm v1.8.23
 	github.com/go-sql-driver/mysql v1.8.1
 	github.com/goccy/go-json v0.10.5
 	github.com/jackc/pgx/v5 v5.6.0

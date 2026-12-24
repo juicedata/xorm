@@ -1524,7 +1524,7 @@ func TestNilFromDB(t *testing.T) {
 		// Oracle treats an empty character string as NULL.
 		assert.Nil(t, tt4.Field1)
 	} else if assert.NotNil(t, tt4.Field1) {
-		assert.NotNil(t, tt4.Field1.cb)
+		assert.Equal(t, []byte{}, tt4.Field1.cb)
 	}
 }
 

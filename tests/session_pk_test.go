@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"xorm.io/xorm/schemas"
 )
 
@@ -337,12 +338,12 @@ func TestUnsignedfloat(t *testing.T) {
 	assert.NoError(t, err)
 
 	err = testEngine.CreateTables(&UnsignedFloat{})
-	assert.NoError(t, err)
+	require.NoError(t, err)
 
 	tables, err := testEngine.DBMetas()
-	assert.NoError(t, err)
+	require.NoError(t, err)
 
-	assert.EqualValues(t, 1, len(tables))
+	require.Len(t, tables, 1)
 	cols := tables[0].Columns()
 	assert.EqualValues(t, 2, len(cols))
 	if testEngine.Dialect().URI().DBType == schemas.MYSQL {

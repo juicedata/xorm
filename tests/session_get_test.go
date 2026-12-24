@@ -1037,6 +1037,14 @@ func TestGetWithPrepare(t *testing.T) {
 
 	err = sess.Commit()
 	assert.NoError(t, err)
+
+	var inserted []GetVarsWithPrepare
+	err = testEngine.Where("`age` < ?", 20).Asc("age").Find(&inserted)
+	assert.NoError(t, err)
+	if assert.Len(t, inserted, 2) {
+		assert.Equal(t, "xlw2", inserted[0].Name)
+		assert.Equal(t, "xlw3", inserted[1].Name)
+	}
 }
 
 func TestGetBytesVars(t *testing.T) {

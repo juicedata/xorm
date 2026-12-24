@@ -16,7 +16,6 @@ import (
 	"xorm.io/xorm"
 	"xorm.io/xorm/schemas"
 
-	_ "gitee.com/travelliu/dm"
 	_ "github.com/go-sql-driver/mysql"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	_ "github.com/lib/pq"
@@ -176,7 +175,7 @@ func TestDumpSQLiteLargeText(t *testing.T) {
 	assert.Equal(t, largeText, got.Body)
 }
 
-var dbtypes = []schemas.DBType{schemas.SQLITE, schemas.MYSQL, schemas.POSTGRES, schemas.MSSQL}
+var dbtypes = []schemas.DBType{schemas.SQLITE, schemas.MYSQL, schemas.POSTGRES, schemas.MSSQL, schemas.DAMENG}
 
 func TestDumpTables(t *testing.T) {
 	assert.NoError(t, PrepareEngine())

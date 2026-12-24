@@ -5,13 +5,16 @@
 package dialects
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"xorm.io/xorm/convert"
 	"xorm.io/xorm/core"
@@ -566,6 +569,42 @@ func (db *dameng) DropIndexSQL(tableName string, index *schemas.Index) string {
 	return fmt.Sprintf("DROP INDEX %v", quote(name))
 }
 
+func (db *dameng) BindConversion(data []byte) any {
+	// DM hex-encodes byte parameters in VARCHAR columns. Preserve binary
+	// payloads and leave explicit []byte arguments to the driver.
+	if utf8.Valid(data) && bytes.IndexByte(data, 0) < 0 {
+		return string(data)
+	}
+	return data
+}
+
+func (db *dameng) WriteDumpValue(w io.Writer, col *schemas.Column, value string) error {
+	if col.SQLType.IsBlob() {
+		_, err := fmt.Fprintf(w, "HEXTORAW('%x')", value)
+		return err
+	}
+	var literal strings.Builder
+	start := 0
+	for i := 0; i < len(value); i++ {
+		if value[i] >= 32 && value[i] != 127 {
+			continue
+		}
+		if i > start {
+			fmt.Fprintf(&literal, "'%s' || ", strings.ReplaceAll(value[start:i], "'", "''"))
+		}
+		fmt.Fprintf(&literal, "CHR(%d)", value[i])
+		if i+1 < len(value) {
+			literal.WriteString(" || ")
+		}
+		start = i + 1
+	}
+	if start < len(value) || value == "" {
+		fmt.Fprintf(&literal, "'%s'", strings.ReplaceAll(value[start:], "'", "''"))
+	}
+	_, err := io.WriteString(w, literal.String())
+	return err
+}
+
 func (db *dameng) SQLType(c *schemas.Column) string {
 	var res string
 	switch t := c.SQLType.Name; t {
@@ -602,7 +641,7 @@ func (db *dameng) SQLType(c *schemas.Column) string {
 			return fmt.Sprintf("TIMESTAMP(%d) WITH TIME ZONE", c.Length)
 		}
 		return "TIMESTAMP WITH TIME ZONE"
-	case schemas.Float:
+	case schemas.Float, schemas.UnsignedFloat:
 		res = "FLOAT"
 	case schemas.Real, schemas.Double:
 		res = "REAL"
@@ -802,6 +841,7 @@ type dmClobObject interface {
 // var _ dmClobObject = &dm.DmClob{}
 
 func (d *dmClobScanner) Scan(data any) error {
+	*d = dmClobScanner{}
 	if data == nil {
 		return nil
 	}
@@ -833,9 +873,6 @@ func (d *dmClobScanner) Scan(data any) error {
 		d.valid = true
 		return nil
 	case string:
-		if len(t) == 0 {
-			return nil
-		}
 		d.data = t
 		d.valid = true
 		return nil
@@ -1040,7 +1077,8 @@ func (db *dameng) GetIndexes(queryer core.Queryer, ctx context.Context, tableNam
 	args := []any{tableName, tableName}
 	s := "SELECT t.column_name,i.uniqueness,i.index_name FROM user_ind_columns t,user_indexes i " +
 		"WHERE t.index_name = i.index_name and t.table_name = i.table_name and t.table_name =?" +
-		" AND t.index_name not in (SELECT index_name FROM ALL_CONSTRAINTS WHERE CONSTRAINT_TYPE='P' AND table_name = ?)"
+		" AND t.index_name not in (SELECT index_name FROM ALL_CONSTRAINTS WHERE CONSTRAINT_TYPE='P' AND table_name = ?)" +
+		" ORDER BY i.index_name, t.column_position"
 
 	rows, err := queryer.QueryContext(ctx, s, args...)
 	if err != nil {
@@ -1141,8 +1179,7 @@ func (d *damengDriver) GenScanResult(colType string) (any, error) {
 		var s sql.NullInt32
 		return &s, nil
 	case "DATE", "TIMESTAMP":
-		var s sql.NullString
-		return &s, nil
+		return new(sql.NullTime), nil
 	case "BLOB":
 		var r sql.RawBytes
 		return &r, nil
@@ -1153,6 +1190,18 @@ func (d *damengDriver) GenScanResult(colType string) (any, error) {
 		var r sql.RawBytes
 		return &r, nil
 	}
+}
+
+// DM TIMESTAMP has no time zone. Keep the wall clock and discard the
+// zone added by database/sql when scanning time.Time into a string.
+func normalizeDamengTimestamp(s string) string {
+	const base = len("2006-01-02T15:04:05")
+	if len(s) > base {
+		if i := strings.IndexAny(s[base:], "Z+-"); i >= 0 {
+			s = s[:base+i]
+		}
+	}
+	return strings.Replace(s, "T", " ", 1)
 }
 
 func (d *damengDriver) Scan(ctx *ScanContext, rows *core.Rows, types []*sql.ColumnType, vv ...any) error {
@@ -1201,9 +1250,7 @@ func (d *damengDriver) Scan(ctx *ScanContext, rows *core.Rows, types []*sql.Colu
 					if !ns.Valid {
 						break
 					}
-					s := ns.String
-					fields := strings.Split(s, "+")
-					if err := convert.Assign(vv[i], strings.ReplaceAll(fields[0], "T", " "), ctx.DBLocation, ctx.UserLocation); err != nil {
+					if err := convert.Assign(vv[i], normalizeDamengTimestamp(ns.String), ctx.DBLocation, ctx.UserLocation); err != nil {
 						return err
 					}
 				default:

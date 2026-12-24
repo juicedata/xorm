@@ -7,11 +7,60 @@ package dialects
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"xorm.io/xorm/schemas"
 )
+
+func TestDamengClobScannerEmptyAndNull(t *testing.T) {
+	var scanner dmClobScanner
+	for _, tc := range []struct {
+		input any
+		want  dmClobScanner
+	}{
+		{"", dmClobScanner{valid: true}},
+		{nil, dmClobScanner{}},
+		{"text", dmClobScanner{valid: true, data: "text"}},
+		{[]byte(nil), dmClobScanner{}},
+		{[]byte{}, dmClobScanner{valid: true}},
+	} {
+		assert.NoError(t, scanner.Scan(tc.input))
+		assert.Equal(t, tc.want, scanner, "input: %#v", tc.input)
+	}
+}
+
+func TestNormalizeDamengTimestamp(t *testing.T) {
+	for input, want := range map[string]string{
+		"2026-12-24T05:59:27Z":           "2026-12-24 05:59:27",
+		"2026-12-24T05:59:27.123456789Z": "2026-12-24 05:59:27.123456789",
+		"2026-12-24T05:59:27+08:00":      "2026-12-24 05:59:27",
+		"2026-12-24T05:59:27.123-05:00":  "2026-12-24 05:59:27.123",
+		"2026-12-24 05:59:27":            "2026-12-24 05:59:27",
+		"0001-01-01T00:00:00Z":           "0001-01-01 00:00:00",
+	} {
+		assert.Equal(t, want, normalizeDamengTimestamp(input), input)
+	}
+}
+
+func TestDamengDumpValues(t *testing.T) {
+	d := openTestDialect(t, schemas.DAMENG)
+	assert.Equal(t, "FLOAT", d.SQLType(&schemas.Column{SQLType: schemas.SQLType{Name: schemas.UnsignedFloat}}))
+	for _, tc := range []struct{ typ, value, want string }{
+		{schemas.Varchar, "", "''"},
+		{schemas.Varchar, "1", "'1'"},
+		{schemas.Varchar, "a'b\r\nc", "'a''b' || CHR(13) || CHR(10) || 'c'"},
+		{schemas.Varchar, "\x00\x7f", "CHR(0) || CHR(127)"},
+		{schemas.Varchar, "\na\t", "CHR(10) || 'a' || CHR(9)"},
+		{schemas.Blob, "\x00\xff", "HEXTORAW('00ff')"},
+	} {
+		var buf strings.Builder
+		col := &schemas.Column{SQLType: schemas.SQLType{Name: tc.typ}}
+		assert.NoError(t, d.(DumpValueWriter).WriteDumpValue(&buf, col, tc.value))
+		assert.Equal(t, tc.want, buf.String())
+	}
+}
 
 func openTestDialect(t *testing.T, db schemas.DBType) Dialect {
 	t.Helper()
@@ -335,7 +384,7 @@ func TestDriverGenScanResult(t *testing.T) {
 		"VARCHAR": nullStr(nil), "NUMBER": nullStr(nil), "DATE": nullTime(nil), "BLOB": raw(nil),
 	})
 	check("dm", map[string]any{
-		"VARCHAR": nullStr(nil), "BIGINT": nullI64(nil), "FLOAT": nullF64(nil), "TIMESTAMP": nullStr(nil),
+		"VARCHAR": nullStr(nil), "BIGINT": nullI64(nil), "FLOAT": nullF64(nil), "TIMESTAMP": nullTime(nil), "DATE": nullTime(nil),
 	})
 	check("gbase8s", map[string]any{
 		"VARCHAR": nullStr(nil), "INT": nullI32(nil), "BIGINT": nullI64(nil), "DATE": nullTime(nil), "DECIMAL": nullF64(nil),

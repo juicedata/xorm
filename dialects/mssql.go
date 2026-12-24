@@ -323,6 +323,11 @@ func (db *mssql) Features() *DialectFeatures {
 	}
 }
 
+func (db *mssql) BindConversion(data []byte) any {
+	// The driver needs strings to encode NVARCHAR parameters as UCS-2.
+	return string(data)
+}
+
 func (db *mssql) SQLType(c *schemas.Column) string {
 	var res string
 	switch t := c.SQLType.Name; t {

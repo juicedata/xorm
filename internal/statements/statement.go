@@ -722,17 +722,12 @@ func (statement *Statement) convertSQLOrArgs(sqlOrArgs ...any) (string, []any, e
 					if err != nil {
 						return "", nil, err
 					}
-					if r != nil {
-						// for nvarchar column on mssql, bytes have to be converted as ucs-2 external of driver
-						// for binary column, a string will be converted as bytes directly. So we have to
-						// convert bytes as string
-						if statement.dialect.URI().DBType == schemas.MSSQL || statement.dialect.URI().DBType == schemas.ORACLE {
-							newArgs = append(newArgs, string(r))
-						} else {
-							newArgs = append(newArgs, r)
-						}
-					} else {
+					if r == nil {
 						newArgs = append(newArgs, nil)
+					} else if binder, ok := statement.dialect.(dialects.ConversionBinder); ok {
+						newArgs = append(newArgs, binder.BindConversion(r))
+					} else {
+						newArgs = append(newArgs, r)
 					}
 				} else {
 					newArgs = append(newArgs, arg)

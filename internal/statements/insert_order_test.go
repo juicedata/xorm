@@ -184,6 +184,21 @@ type nilToDBArg struct{}
 func (nilToDBArg) ToDB() ([]byte, error) { return nil, nil }
 func (nilToDBArg) FromDB([]byte) error   { return nil }
 
+func TestOracleConversionArgs(t *testing.T) {
+	s := newTypedStatement(t, schemas.ORACLE)
+	_, args, err := s.ConvertSQLOrArgs("select ?,? from dual", toDBArg{"data"}, nilToDBArg{})
+	assert.NoError(t, err)
+	assert.Equal(t, []any{"data", nil}, args)
+}
+
+func TestDamengConversionArgs(t *testing.T) {
+	s := newTypedStatement(t, schemas.DAMENG)
+	_, args, err := s.ConvertSQLOrArgs("select ?,?,?,?,?,?", toDBArg{"data"}, toDBArg{"64617461"},
+		toDBArg{"a\x00b"}, toDBArg{"\xff"}, []byte("data"), nilToDBArg{})
+	assert.NoError(t, err)
+	assert.Equal(t, []any{"data", "64617461", []byte("a\x00b"), []byte{255}, []byte("data"), nil}, args)
+}
+
 func TestConvertSQLOrArgsArgKinds(t *testing.T) {
 	s := newTypedStatement(t, schemas.MYSQL)
 	s.defaultTimeZone = time.UTC

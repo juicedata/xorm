@@ -1,0 +1,60 @@
+name: test dameng
+on:
+  push:
+    branches:
+      - main
+      - v1
+  pull_request:
+
+jobs:
+  test-dameng:
+    name: test dameng
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: 'go.mod'
+      - name: test dameng
+        env:
+          TEST_DAMENG_USERNAME: SYSDBA
+          TEST_DAMENG_PASSWORD: SYSDBA_abc123
+        run: |
+          dameng_ip="$(getent ahostsv4 dameng | awk 'NR == 1 {print $1}')"
+          if [ -z "$dameng_ip" ]; then
+            dameng_ip="$(getent hosts dameng | awk '$1 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ {print $1; exit}')"
+          fi
+          if [ -z "$dameng_ip" ]; then
+            echo "could not resolve dameng service IP"
+            exit 1
+          fi
+          export TEST_DAMENG_HOST="$dameng_ip:5236"
+          # TCP is available before DM8 can authenticate and execute SQL.
+          cat > "$RUNNER_TEMP/check_dm.go" <<'GO'
+          package main
+          import (
+            "database/sql"
+            "log"
+            "os"
+            "time"
+            _ "gitee.com/chunanyong/dm"
+          )
+          func main() {
+            db, err := sql.Open("dm", os.ExpandEnv("dm://${TEST_DAMENG_USERNAME}:${TEST_DAMENG_PASSWORD}@${TEST_DAMENG_HOST}"))
+            if err != nil { log.Fatal(err) }
+            defer db.Close()
+            for {
+              var n int
+              if err := db.QueryRow("SELECT 1 FROM DUAL").Scan(&n); err == nil && n == 1 { return }
+              time.Sleep(5 * time.Second)
+            }
+          }
+          GO
+          timeout 15m go run "$RUNNER_TEMP/check_dm.go"
+          make test-dameng
+
+    services:
+      dameng:
+        image: 4kerccc/dm8@sha256:0f690b4b2db6a2c002d871c55369ece2df62ee5f9b492899e4a5b99c72804d3e
+        env:
+          SYSDBA_PWD: SYSDBA_abc123

@@ -11,7 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"gitee.com/chunanyong/dm"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"xorm.io/xorm"
 	"xorm.io/xorm/schemas"
 )
@@ -605,6 +607,18 @@ func TestCollate(t *testing.T) {
 		}
 	case schemas.MSSQL:
 		assert.Error(t, err)
+	case schemas.DAMENG:
+		var sensitive int
+		has, queryErr := testEngine.SQL("SELECT SF_GET_CASE_SENSITIVE_FLAG() FROM DUAL").Get(&sensitive)
+		require.NoError(t, queryErr)
+		require.True(t, has)
+		if sensitive == 0 {
+			var duplicate *dm.DmError
+			require.ErrorAs(t, err, &duplicate)
+			assert.EqualValues(t, -6602, duplicate.ErrCode)
+		} else {
+			assert.NoError(t, err)
+		}
 	default:
 		assert.NoError(t, err)
 	}

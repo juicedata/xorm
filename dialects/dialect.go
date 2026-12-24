@@ -8,12 +8,23 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"time"
 
 	"xorm.io/xorm/core"
 	"xorm.io/xorm/schemas"
 )
+
+// DumpValueWriter optionally formats non-numeric text and binary SQL literals.
+type DumpValueWriter interface {
+	WriteDumpValue(io.Writer, *schemas.Column, string) error
+}
+
+// ConversionBinder binds non-nil ConversionTo results in raw SQL without column metadata.
+type ConversionBinder interface {
+	BindConversion([]byte) any
+}
 
 // URI represents an uri to visit database
 type URI struct {

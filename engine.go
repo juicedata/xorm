@@ -567,6 +567,7 @@ func (engine *Engine) dumpTables(ctx context.Context, tables []*schemas.Table, w
 		}
 	}
 
+	dumpWriter, _ := dstDialect.(dialects.DumpValueWriter)
 	for i, table := range tables {
 		dstTable := table
 		if table.Type != nil {
@@ -691,6 +692,10 @@ func (engine *Engine) dumpTables(ctx context.Context, tables []*schemas.Table, w
 						if _, err := io.WriteString(w, "''"); err != nil {
 							return err
 						}
+					case dumpWriter != nil:
+						if err := dumpWriter.WriteDumpValue(w, dstTable.Columns()[i], s.String); err != nil {
+							return err
+						}
 					case dstDialect.URI().DBType == schemas.POSTGRES:
 						if dstTable.Columns()[i].SQLType.IsBlob() {
 							// Postgres has the escape format and we should use that for bytea data
@@ -769,14 +774,12 @@ func (engine *Engine) dumpTables(ctx context.Context, tables []*schemas.Table, w
 						if _, err := fmt.Fprintf(w, "TIMESTAMP '%s'", t.Format("2006-01-02 15:04:05.999999999")); err != nil {
 							return err
 						}
-					case dstDialect.URI().DBType == schemas.DAMENG || dstDialect.URI().DBType == schemas.ORACLE:
-						switch {
-						case dstTable.Columns()[i].SQLType.IsBlob():
-							// ORACLE/DAMENG uses HEXTORAW
+					case dstDialect.URI().DBType == schemas.ORACLE:
+						if dstTable.Columns()[i].SQLType.IsBlob() {
 							if _, err := fmt.Fprintf(w, "HEXTORAW('%x')", s.String); err != nil {
 								return err
 							}
-						case dstDialect.URI().DBType == schemas.ORACLE:
+						} else {
 							text := strings.ReplaceAll(s.String, "'", "''")
 							text = controlCharactersRe.ReplaceAllStringFunc(text, func(chars string) string {
 								var b strings.Builder
@@ -786,11 +789,6 @@ func (engine *Engine) dumpTables(ctx context.Context, tables []*schemas.Table, w
 								return b.String()
 							})
 							if _, err := fmt.Fprintf(w, "'%s'", text); err != nil {
-								return err
-							}
-						default:
-							// (NOTE: a NUL byte in a text segment will fail)
-							if err := writeConcatWithChar(w, s.String); err != nil {
 								return err
 							}
 						}

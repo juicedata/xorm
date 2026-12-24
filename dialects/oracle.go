@@ -558,6 +558,10 @@ func (db *oracle) Features() *DialectFeatures {
 	}
 }
 
+func (db *oracle) BindConversion(data []byte) any {
+	return string(data)
+}
+
 func (db *oracle) SQLType(c *schemas.Column) string {
 	var res string
 	switch t := c.SQLType.Name; t {
