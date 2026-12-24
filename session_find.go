@@ -309,7 +309,7 @@ func (session *Session) noCacheFind(table *schemas.Table, containerValue reflect
 
 		columnsSchema := ParseColumnsSchema(fields, types, tb)
 
-		err = session.rows2Beans(rows, columnsSchema, fields, types, tb, newElemFunc, containerValueSetFunc)
+		err = session.rows2Beans(rows, columnsSchema, fields, types, tb, newElemFunc, containerValueSetFunc, containerValue.Kind() == reflect.Map)
 		rows.Close()
 		if err != nil {
 			return err

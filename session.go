@@ -19,6 +19,7 @@ import (
 	"xorm.io/xorm/contexts"
 	"xorm.io/xorm/convert"
 	"xorm.io/xorm/core"
+	"xorm.io/xorm/dialects"
 	"xorm.io/xorm/internal/json"
 	"xorm.io/xorm/internal/statements"
 	"xorm.io/xorm/log"
@@ -419,19 +420,25 @@ type Cell *any
 
 func (session *Session) rows2Beans(rows *core.Rows, columnsSchema *ColumnsSchema, fields []string, types []*sql.ColumnType,
 	table *schemas.Table, newElemFunc func([]string) reflect.Value,
-	sliceValueSetFunc func(*reflect.Value, schemas.PK) error,
+	sliceValueSetFunc func(*reflect.Value, schemas.PK) error, needPK bool,
 ) error {
+	var scratch []any
 	for rows.Next() {
 		newValue := newElemFunc(fields)
 		bean := newValue.Interface()
 		dataStruct := newValue.Elem()
 
-		// handle beforeClosures
-		scanResults, err := session.row2Slice(rows, fields, types, bean)
+		// Set hooks may retain Cell pointers; map keys are consumed after rows.Close.
+		_, before := bean.(BeforeSetProcessor)
+		_, after := bean.(AfterSetProcessor)
+		scanResults, err := session.row2Slice(rows, fields, types, bean, scratch)
 		if err != nil {
 			return err
 		}
-		pk, err := session.slice2Bean(scanResults, columnsSchema, fields, bean, &dataStruct, table)
+		if !before && !after && !needPK {
+			scratch = scanResults
+		}
+		pk, err := session.slice2Bean(scanResults, columnsSchema, fields, bean, &dataStruct, table, needPK)
 		if err != nil {
 			return err
 		}
@@ -446,17 +453,23 @@ func (session *Session) rows2Beans(rows *core.Rows, columnsSchema *ColumnsSchema
 	return rows.Err()
 }
 
-func (session *Session) row2Slice(rows *core.Rows, fields []string, types []*sql.ColumnType, bean any) ([]any, error) {
+func (session *Session) row2Slice(rows *core.Rows, fields []string, types []*sql.ColumnType, bean any, scanResults []any) ([]any, error) {
 	for _, closure := range session.beforeClosures {
 		closure(bean)
 	}
 
-	scanResults := make([]any, len(fields))
-	for i := 0; i < len(fields); i++ {
-		var cell any
-		scanResults[i] = &cell
+	if scanResults == nil {
+		scanResults = make([]any, len(fields))
+		cells := make([]any, len(fields))
+		for i := range cells {
+			scanResults[i] = &cells[i]
+		}
 	}
-	if err := session.engine.scan(rows, fields, types, scanResults...); err != nil {
+	// All destinations are *any, so engine.scan would never replace them.
+	engine := session.engine
+	if err := engine.driver.Scan(&dialects.ScanContext{
+		DBLocation: engine.DatabaseTZ, UserLocation: engine.TZLocation,
+	}, rows, types, scanResults...); err != nil {
 		return nil, err
 	}
 
@@ -702,7 +715,7 @@ func (session *Session) convertBeanField(col *schemas.Column, fieldValue *reflec
 	return convert.AssignValue(fieldValue.Addr(), scanResult)
 }
 
-func (session *Session) slice2Bean(scanResults []any, columnsSchema *ColumnsSchema, fields []string, bean any, dataStruct *reflect.Value, table *schemas.Table) (schemas.PK, error) {
+func (session *Session) slice2Bean(scanResults []any, columnsSchema *ColumnsSchema, fields []string, bean any, dataStruct *reflect.Value, table *schemas.Table, needPK bool) (schemas.PK, error) {
 	defer func() {
 		executeAfterSet(bean, fields, scanResults)
 	}()
@@ -725,7 +738,7 @@ func (session *Session) slice2Bean(scanResults []any, columnsSchema *ColumnsSche
 		if err := session.convertBeanField(col, fieldValue, scanResults[i]); err != nil {
 			return nil, err
 		}
-		if col.IsPrimaryKey {
+		if needPK && col.IsPrimaryKey {
 			pk = append(pk, scanResults[i])
 		}
 	}

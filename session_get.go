@@ -196,13 +196,13 @@ func (session *Session) scan(rows *core.Rows, table *schemas.Table, firstBeanKin
 			if !isScannableStruct(bean, len(types)) {
 				break
 			}
-			scanResults, err := session.row2Slice(rows, fields, types, bean)
+			scanResults, err := session.row2Slice(rows, fields, types, bean, nil)
 			if err != nil {
 				return err
 			}
 
 			dataStruct := utils.ReflectValue(bean)
-			_, err = session.slice2Bean(scanResults, columnsSchema, fields, bean, &dataStruct, table)
+			_, err = session.slice2Bean(scanResults, columnsSchema, fields, bean, &dataStruct, table, false)
 			return err
 		case reflect.Slice:
 			return session.getSlice(rows, types, fields, bean)
