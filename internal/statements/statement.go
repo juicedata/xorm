@@ -671,7 +671,9 @@ func (statement *Statement) formatTimeArg(arg any) (any, bool) {
 	const timeFormat = "2006-01-02 15:04:05"
 	format := func(t time.Time) any {
 		t = t.In(statement.defaultTimeZone)
-		if statement.dialect.URI().DBType == schemas.ORACLE {
+		// Preserve fractional seconds and the offset for native time bindings.
+		switch statement.dialect.URI().DBType {
+		case schemas.ORACLE, schemas.POSTGRES:
 			return t
 		}
 		return t.Format(timeFormat)

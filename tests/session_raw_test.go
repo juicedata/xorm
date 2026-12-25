@@ -10,8 +10,10 @@ import (
 	"time"
 
 	"xorm.io/xorm/convert"
+	"xorm.io/xorm/schemas"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestExecAndQuery(t *testing.T) {
@@ -66,6 +68,44 @@ func TestExecTime(t *testing.T) {
 	assert.NoError(t, err)
 	assert.True(t, has)
 	assert.EqualValues(t, now.In(testEngine.GetTZLocation()).Format("2006-01-02 15:04:05"), uet.Created.Format("2006-01-02 15:04:05"))
+}
+
+// TestExecTimeArgPostgres checks that a time argument of a raw SQL keeps its
+// fraction and offset for both timestamp and timestamptz columns (#2617).
+func TestExecTimeArgPostgres(t *testing.T) {
+	require.NoError(t, PrepareEngine())
+	if testEngine.Dialect().URI().DBType != schemas.POSTGRES {
+		t.Skip("only for postgres")
+	}
+
+	oldTZ := testEngine.GetTZDatabase()
+	testEngine.SetTZDatabase(time.FixedZone("UTC+9", 9*60*60))
+	defer testEngine.SetTZDatabase(oldTZ)
+
+	table := testEngine.Quote(testEngine.TableName("exec_time_arg", true))
+	_, err := testEngine.Exec("DROP TABLE IF EXISTS " + table)
+	require.NoError(t, err)
+	_, err = testEngine.Exec("CREATE TABLE " + table + " (id int, ts timestamp, tstz timestamptz)")
+	require.NoError(t, err)
+	defer testEngine.Exec("DROP TABLE IF EXISTS " + table)
+
+	v := time.Date(2024, 1, 2, 3, 4, 5, 123456000, time.UTC)
+	_, err = testEngine.Exec("INSERT INTO "+table+" (id, ts, tstz) VALUES (1, ?, ?)", v, &v)
+	require.NoError(t, err)
+
+	// Check the database wall time and the UTC instant independently of argument conversion.
+	results, err := testEngine.QueryString("SELECT id FROM " + table +
+		" WHERE ts = TIMESTAMP '2024-01-02 12:04:05.123456'" +
+		" AND tstz = TIMESTAMPTZ '2024-01-02 03:04:05.123456+00'")
+	require.NoError(t, err)
+	assert.Len(t, results, 1)
+
+	// the same argument finds the rows again
+	for _, col := range []string{"ts", "tstz"} {
+		results, err = testEngine.QueryString("SELECT id FROM "+table+" WHERE "+col+" = ?", v)
+		assert.NoError(t, err)
+		assert.Len(t, results, 1, col)
+	}
 }
 
 type ConversionData struct {
