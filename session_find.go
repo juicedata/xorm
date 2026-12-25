@@ -364,6 +364,9 @@ func (session *Session) cacheFind(t reflect.Type, sqlStr string, rowsSlicePtr an
 
 	table := session.statement.RefTable
 	ids, err := caches.GetCacheSql(cacher, tableName, newsql, args)
+	if err == caches.ErrNotStored {
+		return ErrCacheFailed
+	}
 	if err != nil {
 		rows, err := session.queryRows(newsql, args...)
 		if err != nil {

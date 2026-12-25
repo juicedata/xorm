@@ -9,9 +9,55 @@ import (
 	"time"
 
 	"xorm.io/xorm/caches"
+	"xorm.io/xorm/contexts"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
+
+func TestCacheQueryArgumentBoundaries(t *testing.T) {
+	require.NoError(t, PrepareEngine())
+	type CacheFolder struct {
+		Id     int64 `xorm:"pk"`
+		Tenant string
+		Folder string
+	}
+	assertSync(t, new(CacheFolder))
+	rows := []CacheFolder{{1, "acme corp", "admin"}, {2, "acme", "corp admin"}}
+	for i := range rows {
+		_, err := testEngine.Insert(&rows[i])
+		require.NoError(t, err)
+	}
+	defer testEngine.SetDefaultCacher(testEngine.GetDefaultCacher())
+	const where = "`tenant` = ? AND `folder` = ?"
+	for _, mode := range []string{"Get", "Find", "FindAfterBeanEviction", "ContextCache"} {
+		t.Run(mode, func(t *testing.T) {
+			cacher := caches.NewLRUCacher2(caches.NewMemoryStore(), time.Hour, 100)
+			testEngine.SetDefaultCacher(cacher)
+			ctx := contexts.NewMemoryContextCache()
+			for _, want := range rows {
+				sess := testEngine.Where(where, want.Tenant, want.Folder)
+				if mode == "Find" || mode == "FindAfterBeanEviction" {
+					var got []CacheFolder
+					require.NoError(t, sess.Find(&got))
+					require.Equal(t, []CacheFolder{want}, got)
+					if mode == "FindAfterBeanEviction" {
+						cacher.ClearBeans(testEngine.TableName(new(CacheFolder)))
+					}
+					continue
+				}
+				if mode == "ContextCache" {
+					sess.NoCache().ContextCache(ctx)
+				}
+				var got CacheFolder
+				has, err := sess.Get(&got)
+				require.NoError(t, err)
+				require.True(t, has)
+				require.Equal(t, want, got)
+			}
+		})
+	}
+}
 
 func TestCacheFind(t *testing.T) {
 	assert.NoError(t, PrepareEngine())

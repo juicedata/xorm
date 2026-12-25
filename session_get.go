@@ -118,8 +118,12 @@ func (session *Session) get(beans ...any) (bool, error) {
 	}
 
 	context := session.statement.Context
+	var contextKey string
 	if context != nil && isStruct {
-		res := context.Get(fmt.Sprintf("%v-%v", sqlStr, args))
+		contextKey = caches.GenSqlKey(sqlStr, args)
+	}
+	if contextKey != "" {
+		res := context.Get(contextKey)
 		if res != nil {
 			session.engine.logger.Debugf("hit context cache: %s", sqlStr)
 
@@ -136,8 +140,8 @@ func (session *Session) get(beans ...any) (bool, error) {
 		return has, err
 	}
 
-	if context != nil && isStruct {
-		context.Put(fmt.Sprintf("%v-%v", sqlStr, args), beans[0])
+	if contextKey != "" {
+		context.Put(contextKey, beans[0])
 	}
 
 	return true, nil
@@ -307,6 +311,9 @@ func (session *Session) cacheGet(bean any, sqlStr string, args ...any) (has bool
 	session.engine.logger.Debugf("[cache] Get SQL: %s, %v", newsql, args)
 	table := session.statement.RefTable
 	ids, err := caches.GetCacheSql(cacher, tableName, newsql, args)
+	if err == caches.ErrNotStored {
+		return false, ErrCacheFailed
+	}
 	if err != nil {
 		res := make([]string, len(table.PrimaryKeys))
 		rows, err := session.NoCache().queryRows(newsql, args...)

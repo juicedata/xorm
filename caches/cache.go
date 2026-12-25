@@ -8,7 +8,6 @@ import (
 	"bytes"
 	"encoding/gob"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
@@ -76,7 +75,11 @@ func decodeIds(s string) ([]schemas.PK, error) {
 
 // GetCacheSql returns cacher PKs via SQL
 func GetCacheSql(m Cacher, tableName, sql string, args any) ([]schemas.PK, error) {
-	bytes := m.GetIds(tableName, GenSqlKey(sql, args))
+	key := GenSqlKey(sql, args)
+	if key == "" {
+		return nil, ErrNotStored
+	}
+	bytes := m.GetIds(tableName, key)
 	if bytes == nil {
 		return nil, errors.New("Not Exist")
 	}
@@ -85,15 +88,14 @@ func GetCacheSql(m Cacher, tableName, sql string, args any) ([]schemas.PK, error
 
 // PutCacheSql puts cacher SQL and PKs
 func PutCacheSql(m Cacher, ids []schemas.PK, tableName, sql string, args any) error {
+	key := GenSqlKey(sql, args)
+	if key == "" {
+		return ErrNotStored
+	}
 	bytes, err := encodeIds(ids)
 	if err != nil {
 		return err
 	}
-	m.PutIds(tableName, GenSqlKey(sql, args), bytes)
+	m.PutIds(tableName, key, bytes)
 	return nil
-}
-
-// GenSqlKey generates cache key
-func GenSqlKey(sql string, args any) string {
-	return fmt.Sprintf("%v-%v", sql, args)
 }

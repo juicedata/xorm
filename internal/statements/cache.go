@@ -30,7 +30,8 @@ func (statement *Statement) ConvertIDSQL(sqlStr string) string {
 		var b strings.Builder
 		b.WriteString("SELECT ")
 		pLimitN := statement.LimitN
-		if pLimitN != nil && statement.dialect.URI().DBType == schemas.MSSQL {
+		// Modern MSSQL pagination is already preserved in the FROM suffix.
+		if pLimitN != nil && statement.dialect.URI().DBType == schemas.MSSQL && statement.isUsingLegacyLimitOffset() {
 			b.WriteString("TOP ")
 			b.WriteString(strconv.Itoa(*pLimitN))
 			b.WriteString(" ")

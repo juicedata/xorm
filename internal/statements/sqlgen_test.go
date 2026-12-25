@@ -638,8 +638,14 @@ func TestCacheConvert(t *testing.T) {
 	assert.Equal(t, "", s.ConvertIDSQL("no table here"))
 
 	s = newTypedStatement(t, schemas.MSSQL)
+	s.Limit(1)
+	const suffix = " FROM [TestTable] ORDER BY [ID] ASC OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY"
+	assert.Equal(t, "SELECT [ID]"+suffix, s.ConvertIDSQL("SELECT a"+suffix))
+
+	s, err := createMssqlLegacyStatement()
+	assert.NoError(t, err)
 	s.Limit(3)
-	assert.Equal(t, "SELECT TOP 3 [ID] FROM [TestTable]", s.ConvertIDSQL("SELECT a FROM [TestTable]"))
+	assert.Equal(t, "SELECT TOP 3 [ID] FROM [TestTable]", s.ConvertIDSQL("SELECT TOP 3 a FROM [TestTable]"))
 
 	s = newTypedStatement(t, schemas.SQLITE)
 	updSQL, selSQL := s.ConvertUpdateSQL("UPDATE `TestTable` SET `Caption` = ? WHERE (ID>?)")
