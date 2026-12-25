@@ -107,3 +107,38 @@ func BenchmarkSQLiteInsertBatch(b *testing.B) {
 		})
 	}
 }
+
+func BenchmarkSQLiteInsertBatchPlain(b *testing.B) {
+	type plainRecord struct {
+		ID    int64 `xorm:"pk autoincr 'id'"`
+		Name  string
+		Email string
+		Score float64
+		Age   int
+	}
+	for _, size := range []int{1, 100, 1000} {
+		b.Run(fmt.Sprint(size), func(b *testing.B) {
+			e := benchmarkEngine(b)
+			if err := e.Sync(new(plainRecord)); err != nil {
+				b.Fatal(err)
+			}
+			batch := make([]plainRecord, size)
+			for i := range batch {
+				batch[i] = plainRecord{Name: "example", Email: "user@example.com", Score: 1.5, Age: i}
+			}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				n, err := e.Insert(&batch)
+				if err != nil || n != int64(size) {
+					b.Fatalf("inserted %d rows: %v", n, err)
+				}
+				b.StopTimer()
+				if _, err := e.Exec("DELETE FROM plain_record"); err != nil {
+					b.Fatal(err)
+				}
+				b.StartTimer()
+			}
+		})
+	}
+}

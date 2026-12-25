@@ -66,6 +66,16 @@ func (session *Session) Insert(beans ...any) (int64, error) {
 	return affected, err
 }
 
+// Limit speculative allocation to 1 MiB per slice on 64-bit systems. Larger
+// batches can grow normally; check the bound before multiplying.
+func batchInsertCapacity(rows, columns int) int {
+	const limit = 1 << 16
+	if columns > 0 && rows > limit/columns {
+		return limit
+	}
+	return rows * columns
+}
+
 func (session *Session) insertMultipleStruct(rowsSlicePtr any) (int64, error) {
 	defer cleanupProcessorsClosures(&session.afterClosures)
 
@@ -100,12 +110,15 @@ func (session *Session) insertMultipleStruct(rowsSlicePtr any) (int64, error) {
 		version   bool
 	}
 	var (
-		table          = session.statement.RefTable
-		size           = sliceValue.Len()
-		colNames       []string
-		colMultiPlaces []string
-		args           []any
-		writebacks     []writeback
+		table            = session.statement.RefTable
+		size             = sliceValue.Len()
+		colNames         []string
+		colMultiPlaces   = make([]string, 0, batchInsertCapacity(size, 1))
+		args             = make([]any, 0, batchInsertCapacity(size, len(table.Columns())))
+		sequence         = session.engine.dialect.Features().AutoincrMode == dialects.SequenceAutoincrMode
+		placeholders     string
+		placeholderCount int
+		writebacks       []writeback
 	)
 
 	for i := 0; i < size; i++ {
@@ -119,6 +132,7 @@ func (session *Session) insertMultipleStruct(rowsSlicePtr any) (int64, error) {
 		}
 		elemValue := v.Interface()
 		var colPlaces []string
+		argStart := len(args)
 
 		// handle BeforeInsertProcessor
 		// !nashtsai! does user expect it's same slice to passed closure when using Before()/After() when insert multi??
@@ -138,7 +152,7 @@ func (session *Session) insertMultipleStruct(rowsSlicePtr any) (int64, error) {
 			}
 			fieldValue := *ptrFieldValue
 			if col.IsAutoIncrement && utils.IsZero(fieldValue.Interface()) {
-				if session.engine.dialect.Features().AutoincrMode == dialects.SequenceAutoincrMode {
+				if sequence {
 					if i == 0 {
 						colNames = append(colNames, col.Name)
 					}
@@ -188,10 +202,20 @@ func (session *Session) insertMultipleStruct(rowsSlicePtr any) (int64, error) {
 			if i == 0 {
 				colNames = append(colNames, col.Name)
 			}
-			colPlaces = append(colPlaces, "?")
+			if sequence {
+				colPlaces = append(colPlaces, "?")
+			}
 		}
 
-		colMultiPlaces = append(colMultiPlaces, strings.Join(colPlaces, ", "))
+		// Sequence expressions depend on the row, but ordinary placeholders
+		// depend only on the number of arguments after hooks and filtering.
+		if sequence {
+			placeholders = strings.Join(colPlaces, ", ")
+		} else if n := len(args) - argStart; n != placeholderCount {
+			placeholders = strings.TrimSuffix(strings.Repeat("?, ", n), ", ")
+			placeholderCount = n
+		}
+		colMultiPlaces = append(colMultiPlaces, placeholders)
 	}
 	cleanupProcessorsClosures(&session.beforeClosures)
 
