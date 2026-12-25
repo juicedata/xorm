@@ -16,6 +16,30 @@ import (
 	"xorm.io/xorm/schemas"
 )
 
+// ForUpdateDialect supplies the locking clause for SELECT ... FOR UPDATE.
+type ForUpdateDialect interface {
+	ForUpdateSQL() string
+}
+
+type standardForUpdate struct{}
+
+func (standardForUpdate) ForUpdateSQL() string { return "FOR UPDATE" }
+
+// ForUpdatePage describes a paginated locking query. SQL fragments include
+// their keywords and leading spaces.
+type ForUpdatePage struct {
+	From, Where, OrderBy string
+	Limit                *int
+	Offset               int
+	Joined               bool
+}
+
+// ForUpdatePager replaces normal pagination with a WHERE clause. It must
+// preserve the bind parameters from Where followed by OrderBy.
+type ForUpdatePager interface {
+	ForUpdatePageSQL(ForUpdatePage) (string, error)
+}
+
 // DumpValueWriter optionally formats non-numeric text and binary SQL literals.
 type DumpValueWriter interface {
 	WriteDumpValue(io.Writer, *schemas.Column, string) error

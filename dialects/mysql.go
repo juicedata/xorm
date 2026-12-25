@@ -173,6 +173,7 @@ var (
 
 type mysql struct {
 	Base
+	standardForUpdate
 	rowFormat string
 }
 

@@ -103,6 +103,8 @@ func createEngine(dbType, connStr string) error {
 					return fmt.Errorf("db.Exec: %v", err)
 				}
 				db.Close()
+			case schemas.ORACLE, "dm":
+				// Existing databases; run the transactional FOR UPDATE test.
 			case schemas.SQLITE, "sqlite":
 				u, err := url.Parse(connStr)
 				if err != nil {

@@ -521,6 +521,7 @@ var (
 
 type dameng struct {
 	Base
+	standardForUpdate
 }
 
 func (db *dameng) Init(uri *URI) error {

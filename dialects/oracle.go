@@ -510,7 +510,29 @@ var (
 
 type oracle struct {
 	Base
+	standardForUpdate
 	useLegacy bool
+}
+
+// Oracle disallows OFFSET/FETCH in the query block that locks rows.
+func (db *oracle) ForUpdatePageSQL(p ForUpdatePage) (string, error) {
+	if p.Offset == 0 && p.OrderBy == "" && p.Limit != nil {
+		if p.Where == "" {
+			return fmt.Sprintf(" WHERE ROWNUM <= %d", *p.Limit), nil
+		}
+		return fmt.Sprintf(" WHERE (%s) AND ROWNUM <= %d", strings.TrimPrefix(p.Where, " WHERE "), *p.Limit), nil
+	}
+	if p.Joined {
+		return "", errors.New("oracle: FOR UPDATE with ordered or offset pagination requires a single table")
+	}
+
+	// Order before assigning ROWNUM, then lock the base rows rather than a
+	// non-mergeable inline view. This also works before Oracle 12c.
+	page := " WHERE ROWID IN (SELECT rid FROM (SELECT rid, ROWNUM rn FROM (SELECT ROWID rid" + p.From + p.Where + p.OrderBy + ")"
+	if p.Limit != nil {
+		page += fmt.Sprintf(" WHERE ROWNUM <= %d", p.Offset+*p.Limit)
+	}
+	return page + fmt.Sprintf(") WHERE rn > %d)", p.Offset), nil
 }
 
 func (db *oracle) Init(uri *URI) error {

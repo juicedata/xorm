@@ -183,14 +183,14 @@ func TestGenFindSQL(t *testing.T) {
 	assert.Equal(t, "SELECT `Code1` FROM `TestTable` LEFT JOIN `other` ON other.id=TestTable.ID WHERE (ID>?) AND Code2=? GROUP BY Code1 HAVING count(*)>1 FOR UPDATE", sql)
 	assert.Equal(t, []any{1, "x"}, args)
 
-	s = newTypedStatement(t, schemas.POSTGRES)
-	s.ForUpdate()
-	sql, _, err = s.GenFindSQL(nil)
-	assert.NoError(t, err)
-	assert.Contains(t, sql, "FOR UPDATE")
+	for _, db := range []schemas.DBType{schemas.POSTGRES, schemas.DAMENG, schemas.ORACLE} {
+		s = newTypedStatement(t, db)
+		sql, _, err = s.Select("*").ForUpdate().GenFindSQL(nil)
+		assert.NoError(t, err, db)
+		assert.Equal(t, `SELECT * FROM "TestTable" FOR UPDATE`, sql, db)
+	}
 
-	// FOR UPDATE is unsupported on sqlite/mssql/oracle
-	for _, db := range []schemas.DBType{schemas.SQLITE, schemas.MSSQL, schemas.ORACLE} {
+	for _, db := range []schemas.DBType{schemas.SQLITE, schemas.MSSQL, schemas.GBASE8S} {
 		s = newTypedStatement(t, db)
 		s.ForUpdate()
 		_, _, err = s.GenFindSQL(nil)
@@ -202,6 +202,65 @@ func TestGenFindSQL(t *testing.T) {
 	sql, _, err = s.GenFindSQL(nil)
 	assert.NoError(t, err)
 	assert.Equal(t, "raw find", sql)
+}
+
+func TestGenGetSQLDamengForUpdate(t *testing.T) {
+	s := newTypedStatement(t, schemas.DAMENG)
+	s.Select("*").Where("ID = ?", 5).ForUpdate()
+	// Session.Get applies Limit(1) before generating the query.
+	sql, args, err := s.Limit(1).GenGetSQL(&TestType{})
+	assert.NoError(t, err)
+	assert.Equal(t, `SELECT * FROM "TestTable" WHERE (ID = ?) LIMIT 1 FOR UPDATE`, sql)
+	assert.Equal(t, []any{5}, args)
+}
+
+type customLockDialect struct{ dialects.Dialect }
+
+func (customLockDialect) ForUpdateSQL() string { return "FOR UPDATE NOWAIT" }
+
+func TestCustomForUpdateDialect(t *testing.T) {
+	s := newTypedStatement(t, schemas.SQLITE)
+	s.dialect = customLockDialect{s.dialect}
+	sql, _, err := s.Select("*").ForUpdate().GenFindSQL(nil)
+	assert.NoError(t, err)
+	assert.Equal(t, "SELECT * FROM `TestTable` FOR UPDATE NOWAIT", sql)
+}
+
+func TestOracleForUpdate(t *testing.T) {
+	for _, newStmt := range []func(*testing.T, schemas.DBType) *Statement{newTypedStatement, legacyStatement} {
+		s := newStmt(t, schemas.ORACLE)
+		s.Select("*").Where("ID = ?", 5).ForUpdate().Limit(1)
+		sql, args, err := s.GenGetSQL(&TestType{})
+		assert.NoError(t, err)
+		assert.Equal(t, `SELECT * FROM "TestTable" WHERE ((ID = ?)) AND ROWNUM <= 1 FOR UPDATE`, sql)
+		assert.Equal(t, []any{5}, args)
+
+		s = newStmt(t, schemas.ORACLE)
+		sql, _, err = s.Select("*").Limit(3).ForUpdate().GenFindSQL(nil)
+		assert.NoError(t, err)
+		assert.Equal(t, `SELECT * FROM "TestTable" WHERE ROWNUM <= 3 FOR UPDATE`, sql)
+
+		s = newStmt(t, schemas.ORACLE)
+		s.Select("*").Where("ID > ?", 1).OrderBy("ABS(ID - ?)", 7).Limit(2, 3).ForUpdate()
+		sql, args, err = s.GenFindSQL(nil)
+		assert.NoError(t, err)
+		assert.Equal(t, `SELECT * FROM "TestTable" WHERE ROWID IN (SELECT rid FROM (SELECT rid, ROWNUM rn FROM `+
+			`(SELECT ROWID rid FROM "TestTable" WHERE (ID > ?) ORDER BY ABS(ID - ?)) WHERE ROWNUM <= 5) `+
+			`WHERE rn > 3) ORDER BY ABS(ID - ?) FOR UPDATE`, sql)
+		assert.Equal(t, []any{1, 7, 7}, args)
+	}
+
+	s := newTypedStatement(t, schemas.ORACLE)
+	s.Start = 2
+	sql, _, err := s.Select("*").ForUpdate().GenFindSQL(nil)
+	assert.NoError(t, err)
+	assert.Contains(t, sql, "WHERE rn > 2) FOR UPDATE")
+	assert.NotContains(t, sql, "ROWNUM <=")
+
+	s = newTypedStatement(t, schemas.ORACLE)
+	s.Join("INNER", "other", "other.id=TestTable.ID").OrderBy("ID").Limit(1).ForUpdate()
+	_, _, err = s.GenFindSQL(nil)
+	assert.ErrorContains(t, err, "single table")
 }
 
 func TestGenGetSQL(t *testing.T) {

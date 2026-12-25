@@ -9,9 +9,38 @@ import (
 	"fmt"
 
 	"xorm.io/builder"
+	"xorm.io/xorm/dialects"
 	"xorm.io/xorm/internal/utils"
 	"xorm.io/xorm/schemas"
 )
+
+func (statement *Statement) writeForUpdatePage(w *builder.BytesWriter, columns string, pager dialects.ForUpdatePager) error {
+	from, where, order := builder.NewWriter(), builder.NewWriter(), builder.NewWriter()
+	if err := statement.writeFrom(from); err != nil {
+		return err
+	}
+	if err := statement.writeWhere(where); err != nil {
+		return err
+	}
+	if err := statement.writeOrderBys(order); err != nil {
+		return err
+	}
+	page, err := pager.ForUpdatePageSQL(dialects.ForUpdatePage{
+		From: from.String(), Where: where.String(), OrderBy: order.String(),
+		Limit: statement.LimitN, Offset: statement.Start, Joined: len(statement.joins) > 0,
+	})
+	if err != nil {
+		return err
+	}
+	if err := statement.writeMultiple(w, statement.writeSelectColumns(columns), statement.writeStrings(from.String(), page)); err != nil {
+		return err
+	}
+	w.Append(from.Args()...)
+	w.Append(where.Args()...)
+	w.Append(order.Args()...)
+	return statement.writeMultiple(w, statement.writeGroupBy, statement.writeHaving,
+		func(w *builder.BytesWriter) error { return utils.WriteBuilder(w, order) }, statement.writeForUpdate)
+}
 
 func (statement *Statement) writePagination(bw *builder.BytesWriter) error {
 	dbType := statement.dialect.URI().DBType

@@ -785,6 +785,7 @@ var (
 
 type postgres struct {
 	Base
+	standardForUpdate
 }
 
 // CompareColumns is Base.CompareColumns with one PostgreSQL-specific rule for

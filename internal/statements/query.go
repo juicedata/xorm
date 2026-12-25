@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"xorm.io/builder"
+	"xorm.io/xorm/dialects"
 	"xorm.io/xorm/schemas"
 )
 
@@ -254,14 +255,20 @@ func (statement *Statement) writeForUpdate(w *builder.BytesWriter) error {
 		return nil
 	}
 
-	if statement.dialect.URI().DBType != schemas.MYSQL && statement.dialect.URI().DBType != schemas.POSTGRES {
-		return errors.New("only support mysql or postgres for update")
+	d, ok := statement.dialect.(dialects.ForUpdateDialect)
+	if !ok {
+		return fmt.Errorf("%s does not support FOR UPDATE", statement.dialect.URI().DBType)
 	}
-	_, err := fmt.Fprint(w, " FOR UPDATE")
+	_, err := fmt.Fprint(w, " ", d.ForUpdateSQL())
 	return err
 }
 
 func (statement *Statement) writeSelect(buf *builder.BytesWriter, columnStr string, isCounting bool) error {
+	if statement.IsForUpdate && (statement.LimitN != nil || statement.Start > 0) {
+		if pager, ok := statement.dialect.(dialects.ForUpdatePager); ok {
+			return statement.writeForUpdatePage(buf, columnStr, pager)
+		}
+	}
 	dbType := statement.dialect.URI().DBType
 	if statement.isUsingLegacyLimitOffset() {
 		if dbType == "mssql" {

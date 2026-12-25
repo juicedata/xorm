@@ -185,6 +185,9 @@ func setupForUpdate(engine xorm.EngineInterface) error {
 }
 
 func TestForUpdate(t *testing.T) {
+	if err := PrepareEngine(); err != nil {
+		t.Fatal(err)
+	}
 	if *ignoreSelectUpdate {
 		return
 	}
@@ -224,6 +227,12 @@ func TestForUpdate(t *testing.T) {
 	case fList[0].Name != "data1":
 		t.Errorf("for_update.name must be `data1`")
 		return
+	}
+
+	// Oracle can retain the second reader's lock on a pooled connection
+	// unless the locking read runs in a transaction we explicitly finish.
+	if err := session2.Begin(); err != nil {
+		t.Fatal(err)
 	}
 
 	// wait for lock
@@ -280,6 +289,31 @@ func TestForUpdate(t *testing.T) {
 	assert.NoError(t, err)
 
 	wg.Wait()
+	assert.NoError(t, session2.Rollback())
+	assert.NoError(t, testEngine.DropTables(new(ForUpdate)))
+}
+
+func TestOracleForUpdatePage(t *testing.T) {
+	if err := PrepareEngine(); err != nil {
+		t.Fatal(err)
+	}
+	if testEngine.Dialect().URI().DBType != schemas.ORACLE || *ignoreSelectUpdate {
+		return
+	}
+	if err := setupForUpdate(testEngine); err != nil {
+		t.Fatal(err)
+	}
+	session := testEngine.NewSession()
+	defer session.Close()
+	if err := session.Begin(); err != nil {
+		t.Fatal(err)
+	}
+	defer session.Rollback()
+
+	var rows []ForUpdate
+	err := session.ForUpdate().Where("`id` > ?", 0).Desc("id").Limit(2, 1).Find(&rows)
+	assert.NoError(t, err)
+	assert.Equal(t, []ForUpdate{{2, "data2"}, {1, "data1"}}, rows)
 }
 
 func TestWithIn(t *testing.T) {

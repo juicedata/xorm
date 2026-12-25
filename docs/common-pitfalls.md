@@ -100,8 +100,12 @@ engine.Table("issue").Join("INNER", "repo", "repo.id = issue.repo_id").
 
 ## Database specific limits
 
-- `ForUpdate()` only works on MySQL and PostgreSQL; other dialects return an
-  error.
+- `ForUpdate()` supports MySQL, PostgreSQL, Oracle, and Dameng. Use it inside
+  a transaction. Other built-in dialects return an error.
+- Oracle cannot combine `FOR UPDATE` with `OFFSET ... FETCH` in the same query
+  block. Xorm uses `ROWNUM` for simple limits (including `Get()`). Ordered or
+  offset pages use a `ROWID` subquery and require a single table. Order by
+  table columns rather than select-list aliases or positions in this case.
 - MSSQL cannot compare `TEXT` columns with `=` in struct conditions (use
   `NVARCHAR(MAX)`/`VARCHAR(n)` or a different column type) and rejects
   inserts of more than 1000 rows in one statement (insert in batches).
