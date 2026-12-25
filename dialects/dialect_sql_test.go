@@ -347,7 +347,6 @@ func TestDriverGenScanResult(t *testing.T) {
 	type nullI32 = *sql.NullInt32
 	type nullI64 = *sql.NullInt64
 	type nullTime = *sql.NullTime
-	type nullBool = *sql.NullBool
 	type nullF64 = *sql.NullFloat64
 	type raw = *sql.RawBytes
 
@@ -367,10 +366,11 @@ func TestDriverGenScanResult(t *testing.T) {
 		"FLOAT": nullF64(nil), "BLOB": raw(nil), "DECIMAL": nullStr(nil), "TEXT": nullStr(nil),
 	})
 	check("postgres", map[string]any{
-		"INT2": nullI32(nil), "INT4": nullI32(nil), "INT8": nullI64(nil),
-		"FLOAT4": nullF64(nil), "FLOAT8": nullF64(nil),
-		"VARCHAR": nullStr(nil), "INT": nullI32(nil), "BIGINT": nullI64(nil), "BOOL": nullBool(nil),
-		"TIMESTAMP": nullTime(nil), "FLOAT": nullF64(nil), "BLOB": raw(nil),
+		"INT2": new(any), "INT4": new(any), "INT8": new(any), "BOOL": new(any),
+		"FLOAT4": new(any), "FLOAT8": new(any), "FLOAT": new(any), "BLOB": new(any),
+		"VARCHAR": new(any), "INT": new(any), "BIGINT": new(any), "TEXT": new(any),
+		"DATE": new(any), "TIMESTAMPTZ": new(any),
+		"TIMESTAMP": nullTime(nil), "DATETIME": nullTime(nil),
 	})
 	check("sqlite3", map[string]any{
 		"VARCHAR": nullStr(nil), "INT": nullStr(nil), "DATETIME": nullTime(nil), "BLOB": raw(nil),

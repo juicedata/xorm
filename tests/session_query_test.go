@@ -16,6 +16,7 @@ import (
 	"xorm.io/xorm/schemas"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestQueryString(t *testing.T) {
@@ -93,6 +94,59 @@ func assertInterfaceNumber(t *testing.T, want, got any) {
 	assert.EqualValues(t, want, got)
 }
 
+func TestPostgresInterfaceRows(t *testing.T) {
+	require.NoError(t, PrepareEngine())
+	if testEngine.Dialect().URI().DBType != schemas.POSTGRES {
+		t.Skip("postgres only")
+	}
+	loc := time.FixedZone("UTC-5", -5*3600)
+	defer testEngine.SetTZLocation(testEngine.GetTZLocation())
+	testEngine.SetTZLocation(loc)
+
+	const query = `SELECT CAST(1 AS INT2) AS sm, CAST(0 AS INT4) AS i,
+		CAST(4294967296 AS INT8) AS big, CAST(2.5 AS FLOAT8) AS f, CAST('' AS TEXT) AS s,
+		DATE '2024-01-02' AS d, TIMESTAMPTZ '2024-01-02 03:04:05.123+00' AS ts,
+		TIMESTAMP '2024-01-02 03:04:05' AS local_ts
+		UNION ALL SELECT NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL ORDER BY sm NULLS LAST`
+
+	var found []map[string]any
+	require.NoError(t, testEngine.SQL(query).Find(&found))
+	queried, err := testEngine.QueryInterface(query)
+	require.NoError(t, err)
+	checkRows := func(rows []map[string]any, timestampLoc *time.Location) {
+		t.Helper()
+		require.Len(t, rows, 2)
+		row := rows[0]
+		assert.Equal(t, int64(1), row["sm"])
+		assert.Equal(t, int64(0), row["i"])
+		assert.Equal(t, int64(4294967296), row["big"])
+		assert.Equal(t, 2.5, row["f"])
+		assert.Equal(t, "", row["s"])
+		require.IsType(t, time.Time{}, row["d"])
+		assert.Equal(t, "2024-01-02", row["d"].(time.Time).Format("2006-01-02"))
+		require.IsType(t, time.Time{}, row["ts"])
+		assert.True(t, row["ts"].(time.Time).Equal(time.Date(2024, 1, 2, 3, 4, 5, 123000000, time.UTC)))
+		require.IsType(t, time.Time{}, row["local_ts"])
+		assert.Equal(t, timestampLoc, row["local_ts"].(time.Time).Location())
+		assert.Equal(t, map[string]any{"sm": nil, "i": nil, "big": nil, "f": nil, "s": nil, "d": nil, "ts": nil, "local_ts": nil}, rows[1])
+	}
+
+	checkRows(found, testEngine.GetTZDatabase())
+	checkRows(queried, loc)
+
+	const single = `SELECT CAST(1 AS INT2) AS sm, CAST(NULL AS INT4) AS i`
+	m := make(map[string]any)
+	has, err := testEngine.SQL(single).Get(&m)
+	require.NoError(t, err)
+	require.True(t, has)
+	assert.Equal(t, map[string]any{"sm": int64(1), "i": nil}, m)
+	var values []any
+	has, err = testEngine.SQL(single).Get(&values)
+	require.NoError(t, err)
+	require.True(t, has)
+	assert.Equal(t, []any{int64(1), nil}, values)
+}
+
 func TestQueryInterface(t *testing.T) {
 	assert.NoError(t, PrepareEngine())
 
@@ -136,7 +190,7 @@ func TestQueryInterfacePostgresNumbers(t *testing.T) {
 	rows, err := testEngine.QueryInterface(`SELECT CAST(10 AS SMALLINT) AS status,
 		CAST(4294967296 AS BIGINT) AS id, CAST(12.5 AS DOUBLE PRECISION) AS price`)
 	assert.NoError(t, err)
-	assert.Equal(t, []map[string]any{{"status": int32(10), "id": int64(4294967296), "price": 12.5}}, rows)
+	assert.Equal(t, []map[string]any{{"status": int64(10), "id": int64(4294967296), "price": 12.5}}, rows)
 }
 
 func TestQueryNoParams(t *testing.T) {

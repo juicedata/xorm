@@ -1659,29 +1659,11 @@ func (p *pqDriver) Parse(driverName, dataSourceName string) (*URI, error) {
 }
 
 func (p *pqDriver) GenScanResult(colType string) (any, error) {
-	switch colType {
-	case "VARCHAR", "TEXT":
-		var s sql.NullString
-		return &s, nil
-	case "BIGINT", "BIGSERIAL", "INT8":
-		var s sql.NullInt64
-		return &s, nil
-	case "SMALLINT", "INT", "INT2", "INT4", "INTEGER", "SERIAL":
-		var s sql.NullInt32
-		return &s, nil
-	case "FLOAT", "FLOAT4", "FLOAT8", "REAL", "DOUBLE PRECISION":
-		var s sql.NullFloat64
-		return &s, nil
-	case "DATETIME", "TIMESTAMP":
-		var s sql.NullTime
-		return &s, nil
-	case "BOOL":
-		var s sql.NullBool
-		return &s, nil
-	default:
-		var r sql.RawBytes
-		return &r, nil
+	// Keep XORM's location conversion for timestamps without a time zone.
+	if colType == "TIMESTAMP" || colType == "DATETIME" {
+		return new(sql.NullTime), nil
 	}
+	return new(any), nil
 }
 
 type pqDriverPgx struct {

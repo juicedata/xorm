@@ -172,11 +172,13 @@ func TestInterface2Interface(t *testing.T) {
 	now := time.Date(2024, 1, 2, 3, 4, 5, 0, time.UTC)
 	raw := sql.RawBytes("abc")
 	emptyRaw := sql.RawBytes{}
+	var driverTime any = now
 
 	v, err := Interface2Interface(loc, nil)
 	assert.NoError(t, err)
 	assert.Nil(t, v)
 	for in, want := range map[any]any{
+		new(any): nil, &driverTime: now,
 		&i64: int64(5), &i8: int8(6),
 		&sql.NullString{String: "s"}:           "s",
 		&sql.NullInt32{Int32: 7}:               int32(7),
