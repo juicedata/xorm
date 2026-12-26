@@ -371,7 +371,7 @@ func (db *mssql) SQLType(c *schemas.Column) string {
 	case schemas.Double, schemas.UnsignedFloat:
 		res = schemas.Real
 	case schemas.Uuid:
-		res = schemas.Varchar
+		res = db.defaultVarchar
 		c.Length = 40
 	case schemas.TinyInt:
 		res = schemas.TinyInt

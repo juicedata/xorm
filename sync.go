@@ -89,6 +89,9 @@ func resolveColumnTypeSyncAction(features dialects.ColumnSyncFeatures, compariso
 		}
 		return columnTypeSyncActionWarnTextFromVarchar
 	case isVarcharToVarchar(expectedType, actualType):
+		if uuidChangesStringFamily(comparison) {
+			return columnTypeSyncActionNone
+		}
 		if features.VarcharLengthChange && comparison.Actual.Length < comparison.Expected.Length {
 			return columnTypeSyncActionModifyVarcharExpand
 		}
@@ -111,6 +114,23 @@ func isVarcharToVarchar(expectedType, actualType string) bool {
 // columns when the default varchar type is configured as NVARCHAR.
 func hasVarcharPrefix(renderedType string) bool {
 	return strings.HasPrefix(renderedType, schemas.Varchar) || strings.HasPrefix(renderedType, schemas.NVarchar)
+}
+
+// uuidChangesStringFamily reports whether altering the column for a UUID
+// field would switch it between VARCHAR and NVARCHAR. On mssql a UUID follows
+// the configured default varchar type, and so does the rendered type of a
+// database VARCHAR column, so the database column's own type name must be
+// checked instead of the rendered one.
+func uuidChangesStringFamily(comparison dialects.ColumnComparison) bool {
+	if comparison.Expected.SQLType.Name != schemas.Uuid {
+		return false
+	}
+	switch comparison.Actual.SQLType.Name {
+	case schemas.Varchar, schemas.NVarchar:
+		return !strings.EqualFold(schemas.SQLTypeName(comparison.Type.Expected), comparison.Actual.SQLType.Name)
+	default:
+		return false
+	}
 }
 
 // resolveBareVarcharSyncAction handles v1's second outer-switch case,
@@ -150,6 +170,9 @@ func resolveBareVarcharSyncAction(features dialects.ColumnSyncFeatures, comparis
 // what keeps xorm/xorm#2583's suppression for a shrink or an unsupported
 // dialect.
 func resolveVarcharWidenSyncAction(features dialects.ColumnSyncFeatures, comparison dialects.ColumnComparison) columnTypeSyncAction {
+	if uuidChangesStringFamily(comparison) {
+		return columnTypeSyncActionNone
+	}
 	// A bounded varchar against an unbounded VARCHAR(MAX) expectation (what
 	// mssql renders for TEXT) is the text-from-varchar migration. The type
 	// comparison treats both as the same base type, so it surfaces here.

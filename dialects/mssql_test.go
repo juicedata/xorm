@@ -128,3 +128,78 @@ func newTestMSSQL(t *testing.T, defaultVarchar string) Dialect {
 	dialect.SetParams(map[string]string{"DEFAULT_VARCHAR": defaultVarchar})
 	return dialect
 }
+
+// TestMssqlUUIDFollowsDefaultVarchar checks that UUID columns use the
+// configured default varchar type and always keep length 40 (xorm/xorm#2344).
+func TestMssqlUUIDFollowsDefaultVarchar(t *testing.T) {
+	tests := []struct {
+		name   string
+		params map[string]string
+		want   string
+	}{
+		{"unset", nil, "VARCHAR(40)"},
+		{"varchar", map[string]string{"DEFAULT_VARCHAR": "varchar"}, "VARCHAR(40)"},
+		{"nvarchar", map[string]string{"DEFAULT_VARCHAR": "nvarchar"}, "NVARCHAR(40)"},
+		{"invalid", map[string]string{"DEFAULT_VARCHAR": "text"}, "VARCHAR(40)"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dialect := QueryDialect(schemas.MSSQL)
+			if err := dialect.Init(&URI{DBType: schemas.MSSQL}); err != nil {
+				t.Fatal(err)
+			}
+			if tt.params != nil {
+				dialect.SetParams(tt.params)
+			}
+
+			for _, length := range []int64{0, 36, 64} {
+				col := &schemas.Column{Name: "uuid", SQLType: schemas.SQLType{Name: schemas.Uuid}, Length: length}
+				if got := dialect.SQLType(col); got != tt.want {
+					t.Errorf("SQLType(UUID, length %d) = %q, want %q", length, got, tt.want)
+				}
+				if col.Length != 40 {
+					t.Errorf("Length = %d, want 40", col.Length)
+				}
+			}
+
+			table := schemas.NewEmptyTable()
+			table.Name = "attachment"
+			table.AddColumn(&schemas.Column{Name: "uuid", SQLType: schemas.SQLType{Name: schemas.Uuid}})
+			create, _, err := dialect.CreateTableSQL(context.Background(), nil, table, "attachment")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(create, "[uuid] "+tt.want) {
+				t.Errorf("CreateTableSQL = %q, want column type %s", create, tt.want)
+			}
+		})
+	}
+}
+
+// TestMssqlCompareUUIDWithDefaultVarchar checks that a UUID column matches
+// the column created for it, and that an existing VARCHAR(40) column stays
+// equal when the default is NVARCHAR, so Sync has nothing to change.
+func TestMssqlCompareUUIDWithDefaultVarchar(t *testing.T) {
+	tests := []struct {
+		defaultVarchar string
+		actual         string
+		want           ColumnCompareStatus
+	}{
+		{"VARCHAR", schemas.Varchar, ColumnCompareEqual},
+		{"VARCHAR", schemas.NVarchar, ColumnCompareDifferent},
+		{"NVARCHAR", schemas.Varchar, ColumnCompareEqual},
+		{"NVARCHAR", schemas.NVarchar, ColumnCompareEqual},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.defaultVarchar+"/"+tt.actual, func(t *testing.T) {
+			dialect := newTestMSSQL(t, tt.defaultVarchar)
+			expected := &schemas.Column{Name: "uuid", SQLType: schemas.SQLType{Name: schemas.Uuid}}
+			actual := &schemas.Column{Name: "uuid", SQLType: schemas.SQLType{Name: tt.actual}, Length: 40}
+			if got := dialect.CompareColumns(expected, actual).Type; got.Status != tt.want {
+				t.Errorf("Type = %+v, want status %v", got, tt.want)
+			}
+		})
+	}
+}

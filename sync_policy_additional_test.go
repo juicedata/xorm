@@ -5,7 +5,9 @@
 package xorm
 
 import (
+	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"xorm.io/xorm/dialects"
@@ -989,5 +991,59 @@ func TestApplyColumnSyncDecisionFailsLoudlyWhenCommentOnlyDialectMismatch(t *tes
 	_, err = applyColumnSyncDecision(session, "tbl", "tbl", comparison, decision)
 	if err == nil {
 		t.Fatalf("applyColumnSyncDecision() error = nil, want an error: the dialect does not implement dialects.ColumnCommentModifier")
+	}
+}
+
+// TestMSSQLUUIDSyncKeepsStringFamily checks that Sync widens a shorter column
+// for a UUID field only within the same string family. UUID follows the
+// configured default varchar type, which must not turn an existing VARCHAR
+// column into NVARCHAR or the reverse (xorm/xorm#2344).
+func TestMSSQLUUIDSyncKeepsStringFamily(t *testing.T) {
+	const (
+		none   = columnTypeSyncActionNone
+		expand = columnTypeSyncActionModifyVarcharExpand
+	)
+	tests := []struct {
+		defaultVarchar string
+		actual         string
+		length         int64
+		want           columnTypeSyncAction
+	}{
+		{"VARCHAR", schemas.Varchar, 36, expand},
+		{"VARCHAR", schemas.Varchar, 40, none},
+		{"VARCHAR", schemas.Varchar, 64, none},
+		{"VARCHAR", schemas.Varchar, -1, none},
+		{"VARCHAR", schemas.NVarchar, 36, none},
+		{"VARCHAR", schemas.NVarchar, 40, none},
+		{"VARCHAR", schemas.NVarchar, -1, none},
+		{"NVARCHAR", schemas.NVarchar, 36, expand},
+		{"NVARCHAR", schemas.NVarchar, 40, none},
+		{"NVARCHAR", schemas.NVarchar, 64, none},
+		{"NVARCHAR", schemas.NVarchar, -1, none},
+		{"NVARCHAR", schemas.Varchar, 36, none},
+		{"NVARCHAR", schemas.Varchar, 40, none},
+		{"NVARCHAR", schemas.Varchar, -1, none},
+	}
+
+	for _, tt := range tests {
+		t.Run(fmt.Sprintf("%s/%s(%d)", tt.defaultVarchar, tt.actual, tt.length), func(t *testing.T) {
+			dialect := mustInitTestDialect(t, schemas.MSSQL)
+			dialect.SetParams(map[string]string{"DEFAULT_VARCHAR": tt.defaultVarchar})
+
+			comparison := dialect.CompareColumns(
+				&schemas.Column{Name: "uuid", SQLType: schemas.SQLType{Name: schemas.Uuid}},
+				&schemas.Column{Name: "uuid", SQLType: schemas.SQLType{Name: tt.actual}, Length: tt.length},
+			)
+			decision := buildColumnSyncDecision(columnSyncFeaturesFor(dialect), comparison)
+			if decision.typeAction != tt.want {
+				t.Fatalf("typeAction = %v, want %v (%+v)", decision.typeAction, tt.want, comparison.Type)
+			}
+			if tt.want == expand {
+				want := "[uuid] " + tt.actual + "(40)"
+				if sql := dialect.ModifyColumnSQL("attachment", comparison.Expected); !strings.Contains(sql, want) {
+					t.Fatalf("ModifyColumnSQL = %q, want it to contain %q", sql, want)
+				}
+			}
+		})
 	}
 }
