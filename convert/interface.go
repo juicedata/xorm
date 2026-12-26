@@ -7,6 +7,7 @@ package convert
 import (
 	"database/sql"
 	"fmt"
+	"math"
 	"time"
 )
 
@@ -36,6 +37,12 @@ func Interface2Interface(userLocation *time.Location, v any) (any, error) {
 		return vv.Int32, nil
 	case *sql.NullInt64:
 		return vv.Int64, nil
+	case *NullUint32:
+		// Keep the v1 int32 result for values that could already be read.
+		if vv.Uint32 > math.MaxInt32 {
+			return int64(vv.Uint32), nil
+		}
+		return int32(vv.Uint32), nil
 	case *sql.NullFloat64:
 		return vv.Float64, nil
 	case *sql.NullBool:

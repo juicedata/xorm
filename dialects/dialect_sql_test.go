@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"xorm.io/xorm/convert"
 	"xorm.io/xorm/schemas"
 )
 
@@ -364,6 +365,7 @@ func TestDriverGenScanResult(t *testing.T) {
 	check("mysql", map[string]any{
 		"VARCHAR": nullStr(nil), "INT": nullI32(nil), "BIGINT": nullI64(nil), "DATETIME": nullTime(nil),
 		"FLOAT": nullF64(nil), "BLOB": raw(nil), "DECIMAL": nullStr(nil), "TEXT": nullStr(nil),
+		"UNSIGNED INT": (*convert.NullUint32)(nil), "UNSIGNED MEDIUMINT": nullI32(nil), "UNSIGNED BIGINT": nullI64(nil),
 	})
 	check("postgres", map[string]any{
 		"INT2": new(any), "INT4": new(any), "INT8": new(any), "BOOL": new(any),
