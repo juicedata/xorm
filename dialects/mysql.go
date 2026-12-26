@@ -571,7 +571,7 @@ func (db *mysql) GetColumns(queryer core.Queryer, ctx context.Context, tableName
 func (db *mysql) GetTables(queryer core.Queryer, ctx context.Context) ([]*schemas.Table, error) {
 	args := []any{db.uri.DBName}
 	s := "SELECT `TABLE_NAME`, `ENGINE`, `AUTO_INCREMENT`, `TABLE_COMMENT`, `TABLE_COLLATION` from " +
-		"`INFORMATION_SCHEMA`.`TABLES` WHERE `TABLE_SCHEMA`=? AND (`ENGINE`='MyISAM' OR `ENGINE` = 'InnoDB' OR `ENGINE` = 'TokuDB')"
+		"`INFORMATION_SCHEMA`.`TABLES` WHERE `TABLE_SCHEMA`=? AND `ENGINE` IN ('MyISAM', 'InnoDB', 'TokuDB', 'MEMORY')"
 
 	rows, err := queryer.QueryContext(ctx, s, args...)
 	if err != nil {
