@@ -413,6 +413,52 @@ func (db *mysql) ModifyColumnSQL(tableName string, col *schemas.Column) string {
 	return fmt.Sprintf("ALTER TABLE %s MODIFY COLUMN %s", db.quoter.Quote(tableName), s)
 }
 
+// mysqlQuoted matches a string literal of COLUMN_TYPE, where the server always doubles inner quotes.
+const mysqlQuoted = `'(?:[^']|'')*'`
+
+var (
+	mysqlQuotedRe = regexp.MustCompile(mysqlQuoted)
+	mysqlOptsRe   = regexp.MustCompile(`^\(\s*` + mysqlQuoted + `(?:\s*,\s*` + mysqlQuoted + `)*\s*\)$`)
+	// name, optional parenthesized arguments, optional attributes or comment
+	mysqlColTypeRe = regexp.MustCompile(`^\s*(\w+)\s*(\((?:` + mysqlQuoted + `|[^'()])*\))?((?:\s|/\*)[^()]*)?$`)
+)
+
+// parseMySQLColumnType splits a COLUMN_TYPE into its upper case name, its arguments
+// including the parentheses (empty if there are none) and whether it is unsigned.
+func parseMySQLColumnType(s string) (name, args string, unsigned bool, err error) {
+	m := mysqlColTypeRe.FindStringSubmatch(s)
+	if m == nil {
+		return "", "", false, fmt.Errorf("malformed column type %q", s)
+	}
+	return strings.ToUpper(m[1]), m[2], strings.TrimSpace(m[3]) == "unsigned", nil
+}
+
+// parseMySQLOptions parses the parenthesized values of an ENUM or SET. Like options from
+// struct tags they stay SQL escaped, because SQLType writes them back verbatim.
+func parseMySQLOptions(args string) (map[string]int, error) {
+	if !mysqlOptsRe.MatchString(args) {
+		return nil, fmt.Errorf("malformed options %q", args)
+	}
+	options := make(map[string]int)
+	for i, v := range mysqlQuotedRe.FindAllString(args, -1) {
+		options[v[1:len(v)-1]] = i
+	}
+	return options, nil
+}
+
+// parseMySQLLengths parses "(len1)" or "(len1,len2)".
+func parseMySQLLengths(args string) (len1, len2 int64, err error) {
+	lens := strings.Split(args[1:len(args)-1], ",")
+	if len(lens) > 2 {
+		return 0, 0, fmt.Errorf("malformed lengths %q", args)
+	}
+	len1, err = strconv.ParseInt(strings.TrimSpace(lens[0]), 10, 64)
+	if err == nil && len(lens) == 2 {
+		len2, err = strconv.ParseInt(strings.TrimSpace(lens[1]), 10, 64)
+	}
+	return len1, len2, err
+}
+
 func (db *mysql) GetColumns(queryer core.Queryer, ctx context.Context, tableName string) ([]string, map[string]*schemas.Column, error) {
 	args := []any{db.uri.DBName, tableName}
 	alreadyQuoted := "(INSTR(VERSION(), 'maria') > 0 && " +
@@ -440,7 +486,7 @@ func (db *mysql) GetColumns(queryer core.Queryer, ctx context.Context, tableName
 		col.Indexes = make(map[string]int)
 
 		var columnName, nullableStr, colType, colKey, extra, comment string
-		var alreadyQuoted, isUnsigned bool
+		var alreadyQuoted bool
 		var colDefault, maxLength, collation *string
 		err = rows.Scan(&columnName, &nullableStr, &colDefault, &colType, &colKey, &extra, &comment, &maxLength, &alreadyQuoted, &collation)
 		if err != nil {
@@ -462,57 +508,27 @@ func (db *mysql) GetColumns(queryer core.Queryer, ctx context.Context, tableName
 			col.Collation = *collation
 		}
 
-		fields := strings.Fields(colType)
-		if len(fields) == 2 && fields[1] == "unsigned" {
-			isUnsigned = true
+		colType, args, isUnsigned, err := parseMySQLColumnType(colType)
+		if err != nil {
+			return nil, nil, fmt.Errorf("column %s: %w", col.Name, err)
 		}
-		colType = fields[0]
-		cts := strings.Split(colType, "(")
-		colName := cts[0]
-		// Remove the /* mariadb-5.3 */ suffix from coltypes
-		colName = strings.TrimSuffix(colName, "/* mariadb-5.3 */")
-		colType = strings.ToUpper(colName)
 		var len1, len2 int64
-		if len(cts) == 2 {
-			idx := strings.Index(cts[1], ")")
-			switch {
-			case colType == schemas.Enum && cts[1][0] == '\'': // enum
-				options := strings.Split(cts[1][0:idx], ",")
-				col.EnumOptions = make(map[string]int)
-				for k, v := range options {
-					v = strings.TrimSpace(v)
-					v = strings.Trim(v, "'")
-					col.EnumOptions[v] = k
-				}
-			case colType == schemas.Set && cts[1][0] == '\'':
-				options := strings.Split(cts[1][0:idx], ",")
-				col.SetOptions = make(map[string]int)
-				for k, v := range options {
-					v = strings.TrimSpace(v)
-					v = strings.Trim(v, "'")
-					col.SetOptions[v] = k
-				}
-			default:
-				lens := strings.Split(cts[1][0:idx], ",")
-				len1, err = strconv.ParseInt(strings.TrimSpace(lens[0]), 10, 64)
-				if err != nil {
-					return nil, nil, err
-				}
-				if len(lens) == 2 {
-					len2, err = strconv.ParseInt(lens[1], 10, 64)
-					if err != nil {
-						return nil, nil, err
-					}
-				}
-			}
-		} else {
-			switch colType {
-			case "MEDIUMTEXT", "LONGTEXT", "TEXT":
+		switch {
+		case colType == schemas.Enum:
+			col.EnumOptions, err = parseMySQLOptions(args)
+		case colType == schemas.Set:
+			col.SetOptions, err = parseMySQLOptions(args)
+		case args != "":
+			len1, len2, err = parseMySQLLengths(args)
+		case colType == schemas.MediumText || colType == schemas.LongText || colType == schemas.Text:
+			if maxLength == nil {
+				err = errors.New("missing maximum length")
+			} else {
 				len1, err = strconv.ParseInt(*maxLength, 10, 64)
-				if err != nil {
-					return nil, nil, err
-				}
 			}
+		}
+		if err != nil {
+			return nil, nil, fmt.Errorf("column %s: %w", col.Name, err)
 		}
 		if isUnsigned {
 			colType = "UNSIGNED " + colType

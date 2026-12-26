@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"xorm.io/xorm/schemas"
 )
 
@@ -69,6 +70,104 @@ func TestMySQLGetColumns(t *testing.T) {
 	}})
 	_, _, err = d.GetColumns(badLen, context.Background(), "t")
 	assert.Error(t, err)
+}
+
+func getMySQLTestColumn(t *testing.T, colType string, maxLength driver.Value) (*schemas.Column, error) {
+	t.Helper()
+	q, _ := newFakeQueryer(t, fakeResult{
+		match: "INFORMATION_SCHEMA",
+		cols: []string{"COLUMN_NAME", "IS_NULLABLE", "COLUMN_DEFAULT", "COLUMN_TYPE", "COLUMN_KEY", "EXTRA",
+			"COLUMN_COMMENT", "CHARACTER_MAXIMUM_LENGTH", "NEEDS_QUOTE", "COLLATION_NAME"},
+		rows: [][]driver.Value{{"c", "NO", nil, colType, "", "", "", maxLength, int64(0), nil}},
+	})
+	_, cols, err := openTestDialect(t, schemas.MYSQL).GetColumns(q, context.Background(), "t")
+	return cols["c"], err
+}
+
+func TestMySQLGetColumnsTypes(t *testing.T) {
+	for _, tt := range []struct {
+		colType, name string
+		len1, len2    int64
+	}{
+		{"int", schemas.Int, 0, 0},
+		{"int unsigned", schemas.UnsignedInt, 0, 0},
+		{"int (10) unsigned", schemas.UnsignedInt, 10, 0},
+		{"decimal(10, 2)", schemas.Decimal, 10, 2},
+		{"decimal( 10 , 2 ) unsigned", schemas.UnsignedDecimal, 10, 2},
+		{"int(10) unsigned zerofill", schemas.Int, 10, 0}, // unchanged: only a lone "unsigned" is recognized
+		{"double unsigned zerofill", schemas.Double, 0, 0},
+		{"datetime /* mariadb-5.3 */", schemas.DateTime, 0, 0},
+		{"datetime(6)/* mariadb-5.3 */", schemas.DateTime, 6, 0},
+		{"varchar(100) /*M!100301 COMPRESSED*/", schemas.Varchar, 100, 0},
+	} {
+		t.Run(tt.colType, func(t *testing.T) {
+			col, err := getMySQLTestColumn(t, tt.colType, nil)
+			require.NoError(t, err)
+			assert.Equal(t, schemas.SQLType{Name: tt.name, DefaultLength: tt.len1, DefaultLength2: tt.len2}, col.SQLType)
+			assert.Equal(t, tt.len1, col.Length)
+			assert.Equal(t, tt.len2, col.Length2)
+		})
+	}
+}
+
+func TestMySQLGetColumnsOptions(t *testing.T) {
+	const padded = " c "
+	// options keep the SQL escaping of the server, as SQLType writes them back verbatim
+	for _, tt := range []struct {
+		args string
+		want map[string]int
+	}{
+		{`'a b','c'`, map[string]int{"a b": 0, "c": 1}},
+		{`'a' , 'b'`, map[string]int{"a": 0, "b": 1}},
+		{`'a(b)','c)','(d'`, map[string]int{"a(b)": 0, "c)": 1, "(d": 2}},
+		{`'a,b',' c ',''`, map[string]int{"a,b": 0, padded: 1, "": 2}},
+		{`'it''s','''q''',''''`, map[string]int{"it''s": 0, "''q''": 1, "''": 2}},
+		{`'a\\','b'`, map[string]int{`a\\`: 0, "b": 1}},
+		{`'a\','b'`, map[string]int{`a\`: 0, "b": 1}}, // NO_BACKSLASH_ESCAPES
+		{"'x unsigned','中 文\n'", map[string]int{"x unsigned": 0, "中 文\n": 1}},
+	} {
+		t.Run(tt.args, func(t *testing.T) {
+			col, err := getMySQLTestColumn(t, "enum("+tt.args+")", nil)
+			require.NoError(t, err)
+			assert.Equal(t, schemas.Enum, col.SQLType.Name)
+			assert.Equal(t, tt.want, col.EnumOptions)
+			assert.Nil(t, col.SetOptions)
+
+			col, err = getMySQLTestColumn(t, "set("+tt.args+")", nil)
+			require.NoError(t, err)
+			assert.Equal(t, schemas.Set, col.SQLType.Name)
+			assert.Equal(t, tt.want, col.SetOptions)
+			assert.Nil(t, col.EnumOptions)
+		})
+	}
+
+	for _, colType := range []string{"ENUM('it''s (a, b)')", "SET('''q''')"} {
+		col, err := getMySQLTestColumn(t, colType, nil)
+		require.NoError(t, err)
+		assert.Equal(t, colType, openTestDialect(t, schemas.MYSQL).SQLType(col))
+	}
+}
+
+func TestMySQLGetColumnsMalformedType(t *testing.T) {
+	for _, colType := range []string{
+		"", " ", "(10)", "int(", "int(10", "int)", "int(10))", "int)10(", "varchar()", "varchar('a')",
+		"decimal(10,)", "decimal(10,x)", "decimal(1,2,3)",
+		"enum", "enum(", "enum()", "enum(1)", "enum('a", "enum('a'", "enum('a)", "enum('a',)", "enum(,'a')",
+		"enum('a' 'b')", "enum('a'b)", "enum('a'b')", "set", "set('", "set('a'x,'b')",
+	} {
+		t.Run(colType, func(t *testing.T) {
+			assert.NotPanics(t, func() {
+				_, err := getMySQLTestColumn(t, colType, nil)
+				assert.Error(t, err)
+			})
+		})
+	}
+
+	// text types need CHARACTER_MAXIMUM_LENGTH
+	assert.NotPanics(t, func() {
+		_, err := getMySQLTestColumn(t, "text", nil)
+		assert.Error(t, err)
+	})
 }
 
 func TestMySQLGetTablesAndIndexes(t *testing.T) {
