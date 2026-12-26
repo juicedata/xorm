@@ -264,22 +264,29 @@ func (session *Session) ImportFile(ddlPath string) ([]sql.Result, error) {
 	return session.Import(file)
 }
 
-// Import SQL DDL from io.Reader
+// Import scans SQL statements with a buffer of up to 64 MiB per statement.
+// If reading fails or a statement does not fit in the buffer,
+// it returns the error along with the results of the statements already executed.
 func (session *Session) Import(r io.Reader) ([]sql.Result, error) {
+	return session.importSQL(r, 64<<20)
+}
+
+func (session *Session) importSQL(r io.Reader, maxStatementSize int) ([]sql.Result, error) {
 	var (
 		results       []sql.Result
-		lastError     error
 		inSingleQuote bool
 		startComment  bool
+		scanned       int // bytes of the pending statement already examined
 	)
 
 	scanner := bufio.NewScanner(r)
+	scanner.Buffer(nil, maxStatementSize)
 	semiColSpliter := func(data []byte, atEOF bool) (advance int, token []byte, err error) {
 		if atEOF && len(data) == 0 {
 			return 0, nil, nil
 		}
-		oriInSingleQuote := inSingleQuote
-		for i, b := range data {
+		for i := scanned; i < len(data); i++ {
+			b := data[i]
 			if startComment {
 				if b == '\n' {
 					startComment = false
@@ -294,16 +301,21 @@ func (session *Session) Import(r io.Reader) ([]sql.Result, error) {
 					inSingleQuote = !inSingleQuote
 				}
 				if !inSingleQuote && b == ';' {
+					scanned = 0
 					return i + 1, data[0:i], nil
 				}
 			}
 		}
 		// If we're at EOF, we have a final, non-terminated line. Return it.
 		if atEOF {
+			// Scanner also reports atEOF after a read error; never run a truncated statement.
+			if err := scanner.Err(); err != nil {
+				return 0, nil, err
+			}
 			return len(data), data, nil
 		}
-		inSingleQuote = oriInSingleQuote
-		// Request more data.
+		// Request more data, resuming after the bytes already examined.
+		scanned = len(data)
 		return 0, nil, nil
 	}
 
@@ -320,7 +332,7 @@ func (session *Session) Import(r io.Reader) ([]sql.Result, error) {
 		}
 	}
 
-	return results, lastError
+	return results, scanner.Err()
 }
 
 func (session *Session) IndexHint(op, forType, indexerOrColName string) *Session {
