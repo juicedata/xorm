@@ -458,7 +458,31 @@ func (engine *Engine) DumpTablesToFile(tables []*schemas.Table, fp string, tp ..
 
 // DumpTables dump specify tables to io.Writer
 func (engine *Engine) DumpTables(tables []*schemas.Table, w io.Writer, tp ...schemas.DBType) error {
-	return engine.dumpTables(context.Background(), tables, w, tp...)
+	return engine.DumpTablesWithOptions(tables, w, DumpOptions{}, tp...)
+}
+
+// DumpOptions controls what DumpTablesWithOptions writes. The zero value dumps
+// both table structs and data, like DumpTables.
+type DumpOptions struct {
+	// SchemaOnly writes only the definitions of tables, indexes and, for
+	// databases which need them, auto increment sequences. Table data is
+	// neither read nor written.
+	SchemaOnly bool
+}
+
+// DumpTablesWithOptions dumps the specified tables to w according to opts. If
+// tp is given, the SQL is generated for that database type instead of the
+// engine's own.
+//
+// For example, to dump the structs of all tables without their data:
+//
+//	tables, err := engine.DBMetas()
+//	if err != nil {
+//		return err
+//	}
+//	err = engine.DumpTablesWithOptions(tables, w, xorm.DumpOptions{SchemaOnly: true})
+func (engine *Engine) DumpTablesWithOptions(tables []*schemas.Table, w io.Writer, opts DumpOptions, tp ...schemas.DBType) error {
+	return engine.dumpTables(context.Background(), tables, w, opts, tp...)
 }
 
 func formatBool(s bool, dstDialect dialects.Dialect) string {
@@ -529,8 +553,8 @@ func writeSQLiteUniStr(w io.Writer, value string) error {
 	return err
 }
 
-// dumpTables dump database all table structs and data to w with specify db type
-func (engine *Engine) dumpTables(ctx context.Context, tables []*schemas.Table, w io.Writer, tp ...schemas.DBType) error {
+// dumpTables dump table structs and, unless opts.SchemaOnly is set, data to w with specify db type
+func (engine *Engine) dumpTables(ctx context.Context, tables []*schemas.Table, w io.Writer, opts DumpOptions, tp ...schemas.DBType) error {
 	var dstDialect dialects.Dialect
 	if len(tp) == 0 {
 		dstDialect = engine.dialect
@@ -618,7 +642,7 @@ func (engine *Engine) dumpTables(ctx context.Context, tables []*schemas.Table, w
 			return err
 		}
 
-		if len(dstTable.PKColumns()) > 0 && dstDialect.URI().DBType == schemas.MSSQL {
+		if !opts.SchemaOnly && len(dstTable.PKColumns()) > 0 && dstDialect.URI().DBType == schemas.MSSQL {
 			fmt.Fprintf(w, "SET IDENTITY_INSERT [%s] ON;\n", dstTable.Name)
 		}
 
@@ -627,6 +651,10 @@ func (engine *Engine) dumpTables(ctx context.Context, tables []*schemas.Table, w
 			if err != nil {
 				return err
 			}
+		}
+
+		if opts.SchemaOnly {
+			continue
 		}
 
 		cols := table.ColumnsSeq()
