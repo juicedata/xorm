@@ -117,18 +117,18 @@ func (parser *Parser) ParseWithCacheAndWarnings(v reflect.Value) (*schemas.Table
 		return nil, nil, err
 	}
 
+	// gob panics when a type is registered both as T and as *T, so always
+	// register *T whatever form v has: beans are cached as pointers and the
+	// code reading them back expects pointers. Do it before storing the table,
+	// so that a reader that finds the table can already encode its beans.
+	if parser.cacherMgr.GetDefaultCacher() != nil {
+		gob.Register(reflect.New(table.Type).Interface())
+	}
+
 	// Store the warnings first so a reader that finds the table also finds
 	// its warnings.
 	parser.warningCache.Store(t, warnings)
 	parser.tableCache.Store(t, table)
-
-	if parser.cacherMgr.GetDefaultCacher() != nil {
-		if v.CanAddr() {
-			gob.Register(v.Addr().Interface())
-		} else {
-			gob.Register(v.Interface())
-		}
-	}
 
 	return table, append([]Warning(nil), warnings...), nil
 }
