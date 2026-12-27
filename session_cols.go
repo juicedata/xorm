@@ -5,6 +5,7 @@
 package xorm
 
 import (
+	"database/sql"
 	"reflect"
 	"strings"
 	"time"
@@ -35,11 +36,43 @@ func setColumnTime(bean any, col *schemas.Column, t time.Time) {
 	if v.CanSet() {
 		switch v.Type().Kind() {
 		case reflect.Struct:
-			v.Set(reflect.ValueOf(t).Convert(v.Type()))
+			if schemas.TimeType.ConvertibleTo(v.Type()) {
+				v.Set(reflect.ValueOf(t).Convert(v.Type()))
+				return
+			}
+			setNullTime(*v, t)
 		case reflect.Int, reflect.Int64, reflect.Int32:
 			v.SetInt(t.Unix())
 		case reflect.Uint, reflect.Uint64, reflect.Uint32:
 			v.SetUint(uint64(t.Unix()))
+		}
+	}
+}
+
+// setNullTime updates just the nullable timestamp, preserving other wrapper fields.
+func setNullTime(v reflect.Value, t time.Time) {
+	nt := sql.NullTime{Time: t, Valid: true}
+	value := reflect.ValueOf(nt)
+	if value.CanConvert(v.Type()) {
+		v.Set(value.Convert(v.Type()))
+		return
+	}
+	f, ok := v.Type().FieldByName("NullTime")
+	if !ok || !f.Anonymous {
+		return
+	}
+	field, err := v.FieldByIndexErr(f.Index)
+	if err != nil || !field.CanSet() {
+		return
+	}
+	switch f.Type {
+	case value.Type():
+		field.Set(value)
+	case reflect.TypeOf(&nt):
+		if field.IsNil() {
+			field.Set(reflect.ValueOf(&nt))
+		} else {
+			field.Elem().Set(value)
 		}
 	}
 }
