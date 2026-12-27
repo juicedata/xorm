@@ -118,6 +118,12 @@ func (statement *Statement) Value2Interface(col *schemas.Column, fieldValue refl
 			if v, ok := fieldValue.Interface().(driver.Valuer); ok {
 				return v.Value()
 			}
+			// Value may be declared on the pointer receiver
+			if fieldValue.CanAddr() {
+				if v, ok := fieldValue.Addr().Interface().(driver.Valuer); ok {
+					return v.Value()
+				}
+			}
 
 			fieldTable, err := statement.tagParser.ParseWithCache(fieldValue)
 			if err != nil {
