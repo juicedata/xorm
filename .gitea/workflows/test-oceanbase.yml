@@ -1,0 +1,37 @@
+name: test oceanbase
+on:
+  push:
+    branches:
+      - main
+      - v1
+  pull_request:
+  merge_group:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  test-oceanbase:
+    name: test oceanbase
+    runs-on: ubuntu-latest
+    services:
+      oceanbase:
+        image: oceanbase/oceanbase-ce:4.4.2-lts
+        env:
+          MODE: slim
+        options: >-
+          --health-cmd="obclient -h127.0.0.1 -P2881 -uroot@test -Dtest -e 'SELECT 1'"
+          --health-interval=5s --health-timeout=5s --health-retries=60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: 'go.mod'
+      - name: Test OceanBase in MySQL mode
+        env:
+          TEST_MYSQL_HOST: oceanbase:2881
+          TEST_MYSQL_CHARSET: utf8mb4
+          TEST_MYSQL_DBNAME: test
+          TEST_MYSQL_USERNAME: root@test
+        run: make test-mysql

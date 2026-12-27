@@ -593,15 +593,24 @@ func TestSameMapperID(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	wantTable := "IDSameMapper"
+	if testEngine.Dialect().URI().DBType == schemas.MYSQL {
+		var lowerCase int
+		_, err := testEngine.SQL("SELECT @@lower_case_table_names").Get(&lowerCase)
+		assert.NoError(t, err)
+		if lowerCase == 1 {
+			wantTable = "idsamemapper"
+		}
+	}
 	for _, tb := range tables {
-		if tb.Name == "IDSameMapper" {
+		if tb.Name == wantTable {
 			if len(tb.PKColumns()) != 1 || tb.PKColumns()[0].Name != "ID" {
 				t.Fatalf("tb %s tb.PKColumns() is %d not 1, tb.PKColumns()[0].Name is %s not ID", tb.Name, len(tb.PKColumns()), tb.PKColumns()[0].Name)
 			}
 			return
 		}
 	}
-	t.Fatal("not table IDSameMapper")
+	t.Fatalf("table %s not found", wantTable)
 }
 
 type UserCU struct {

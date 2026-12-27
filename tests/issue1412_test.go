@@ -5,6 +5,7 @@
 package tests
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -61,8 +62,16 @@ func TestIssue1412SyncMemoryEngine(t *testing.T) {
 			break
 		}
 	}
-	require.NotNil(t, table, "MEMORY table must be returned by DBMetas")
-	require.Equal(t, "MEMORY", table.StoreEngine)
+	require.NotNil(t, table, "synced table must be returned by DBMetas")
+	var version string
+	_, err = testEngine.SQL("SELECT VERSION()").Get(&version)
+	require.NoError(t, err)
+	// OceanBase accepts ENGINE=MEMORY but reports InnoDB in INFORMATION_SCHEMA.
+	if strings.Contains(version, "OceanBase") {
+		require.Equal(t, "InnoDB", table.StoreEngine)
+	} else {
+		require.Equal(t, "MEMORY", table.StoreEngine)
+	}
 	require.NotNil(t, table.GetColumn("age"))
 	require.Len(t, table.Indexes, 1)
 
