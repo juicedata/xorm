@@ -31,39 +31,54 @@ func TestMySQLGetTablesEngineFilter(t *testing.T) {
 	_, err = db.Exec("ATTACH DATABASE ':memory:' AS `INFORMATION_SCHEMA`")
 	require.NoError(t, err)
 	_, err = db.Exec("CREATE TABLE `INFORMATION_SCHEMA`.`TABLES` (`TABLE_SCHEMA` TEXT, `TABLE_NAME` TEXT, " +
-		"`ENGINE` TEXT, `AUTO_INCREMENT` TEXT, `TABLE_COMMENT` TEXT, `TABLE_COLLATION` TEXT)")
+		"`TABLE_TYPE` TEXT, `ENGINE` TEXT, `AUTO_INCREMENT` TEXT, `TABLE_COMMENT` TEXT, `TABLE_COLLATION` TEXT)")
 	require.NoError(t, err)
 
+	const collation = "utf8mb4_general_ci"
 	for _, row := range []struct {
-		schema, name string
-		engine       any
+		schema, name, tableType string
+		engine, collation       any
 	}{
-		{dbName, "t_myisam", "MyISAM"},
-		{dbName, "t_innodb", "InnoDB"},
-		{dbName, "t_tokudb", "TokuDB"},
-		{dbName, "t_memory", "MEMORY"},
-		{dbName, "t_csv", "CSV"},
-		{dbName, "t_view", nil}, // views have no engine
+		{dbName, "t_myisam", "BASE TABLE", "MyISAM", collation},
+		{dbName, "t_innodb", "BASE TABLE", "InnoDB", collation},
+		{dbName, "t_tokudb", "BASE TABLE", "TokuDB", collation},
+		{dbName, "t_memory", "BASE TABLE", "MEMORY", collation},
+		{dbName, "t_csv", "BASE TABLE", "CSV", collation},
+		// MariaDB reports system-versioned tables with their own table type
+		{dbName, "t_versioned", "SYSTEM VERSIONED", "InnoDB", collation},
+		// OceanBase reports base tables without an engine
+		{dbName, "t_empty_engine", "BASE TABLE", "", collation},
+		{dbName, "t_null_engine", "BASE TABLE", nil, collation},
+		{dbName, "t_null_collation", "BASE TABLE", nil, nil},
+		{dbName, "v_null_engine", "VIEW", nil, nil},
+		{dbName, "v_empty_engine", "VIEW", "", nil},
 		// the engine conditions must stay scoped to the current database
-		{dbName + "_other", "o_innodb", "InnoDB"},
-		{dbName + "_other", "o_memory", "MEMORY"},
+		{dbName + "_other", "o_innodb", "BASE TABLE", "InnoDB", collation},
+		{dbName + "_other", "o_memory", "BASE TABLE", "MEMORY", collation},
+		{dbName + "_other", "o_empty_engine", "BASE TABLE", "", collation},
+		{dbName + "_other", "o_null_engine", "BASE TABLE", nil, collation},
 	} {
-		_, err = db.Exec("INSERT INTO `INFORMATION_SCHEMA`.`TABLES` VALUES (?, ?, ?, NULL, '', 'utf8mb4_general_ci')",
-			row.schema, row.name, row.engine)
+		_, err = db.Exec("INSERT INTO `INFORMATION_SCHEMA`.`TABLES` VALUES (?, ?, ?, ?, NULL, '', ?)",
+			row.schema, row.name, row.tableType, row.engine, row.collation)
 		require.NoError(t, err)
 	}
 
 	tables, err := d.GetTables(db, context.Background())
 	require.NoError(t, err)
 
-	got := make(map[string]string, len(tables))
+	type tableInfo struct{ engine, collation string }
+	got := make(map[string]tableInfo, len(tables))
 	for _, table := range tables {
-		got[table.Name] = table.StoreEngine
+		got[table.Name] = tableInfo{table.StoreEngine, table.Collation}
 	}
-	require.Equal(t, map[string]string{
-		"t_myisam": "MyISAM",
-		"t_innodb": "InnoDB",
-		"t_tokudb": "TokuDB",
-		"t_memory": "MEMORY",
+	require.Equal(t, map[string]tableInfo{
+		"t_myisam":         {"MyISAM", collation},
+		"t_innodb":         {"InnoDB", collation},
+		"t_tokudb":         {"TokuDB", collation},
+		"t_memory":         {"MEMORY", collation},
+		"t_versioned":      {"InnoDB", collation},
+		"t_empty_engine":   {"", collation},
+		"t_null_engine":    {"", collation},
+		"t_null_collation": {"", ""},
 	}, got)
 }

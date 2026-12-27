@@ -576,8 +576,11 @@ func (db *mysql) GetColumns(queryer core.Queryer, ctx context.Context, tableName
 
 func (db *mysql) GetTables(queryer core.Queryer, ctx context.Context) ([]*schemas.Table, error) {
 	args := []any{db.uri.DBName}
+	// OceanBase reports an empty or NULL engine for base tables. Views have no engine either,
+	// so tables without an engine are only accepted when they are base tables.
 	s := "SELECT `TABLE_NAME`, `ENGINE`, `AUTO_INCREMENT`, `TABLE_COMMENT`, `TABLE_COLLATION` from " +
-		"`INFORMATION_SCHEMA`.`TABLES` WHERE `TABLE_SCHEMA`=? AND `ENGINE` IN ('MyISAM', 'InnoDB', 'TokuDB', 'MEMORY')"
+		"`INFORMATION_SCHEMA`.`TABLES` WHERE `TABLE_SCHEMA`=? AND (`ENGINE` IN ('MyISAM', 'InnoDB', 'TokuDB', 'MEMORY')" +
+		" OR (`TABLE_TYPE`='BASE TABLE' AND (`ENGINE` IS NULL OR `ENGINE`='')))"
 
 	rows, err := queryer.QueryContext(ctx, s, args...)
 	if err != nil {
@@ -588,8 +591,8 @@ func (db *mysql) GetTables(queryer core.Queryer, ctx context.Context) ([]*schema
 	tables := make([]*schemas.Table, 0)
 	for rows.Next() {
 		table := schemas.NewEmptyTable()
-		var name, engine, collation string
-		var autoIncr, comment *string
+		var name string
+		var engine, autoIncr, comment, collation *string
 		err = rows.Scan(&name, &engine, &autoIncr, &comment, &collation)
 		if err != nil {
 			return nil, err
@@ -599,8 +602,12 @@ func (db *mysql) GetTables(queryer core.Queryer, ctx context.Context) ([]*schema
 		if comment != nil {
 			table.Comment = *comment
 		}
-		table.StoreEngine = engine
-		table.Collation = collation
+		if engine != nil {
+			table.StoreEngine = *engine
+		}
+		if collation != nil {
+			table.Collation = *collation
+		}
 		tables = append(tables, table)
 	}
 	if rows.Err() != nil {
