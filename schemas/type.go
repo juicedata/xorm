@@ -141,10 +141,11 @@ var (
 	Money           = "MONEY"
 	SmallMoney      = "SMALLMONEY"
 
-	Real          = "REAL"
-	Float         = "FLOAT"
-	UnsignedFloat = "UNSIGNED FLOAT"
-	Double        = "DOUBLE"
+	Real           = "REAL"
+	Float          = "FLOAT"
+	UnsignedFloat  = "UNSIGNED FLOAT"
+	Double         = "DOUBLE"
+	UnsignedDouble = "UNSIGNED DOUBLE"
 
 	Binary     = "BINARY"
 	VarBinary  = "VARBINARY"
@@ -221,6 +222,7 @@ var (
 		Float:           NUMERIC_TYPE,
 		UnsignedFloat:   NUMERIC_TYPE,
 		Double:          NUMERIC_TYPE,
+		UnsignedDouble:  NUMERIC_TYPE,
 		Money:           NUMERIC_TYPE,
 		SmallMoney:      NUMERIC_TYPE,
 
@@ -346,9 +348,9 @@ func SQLType2Type(st SQLType) reflect.Type {
 		return UintType
 	case UnsignedBigInt:
 		return Uint64Type
-	case Float, Real:
+	case Float, UnsignedFloat, Real:
 		return Float32Type
-	case Double:
+	case Double, UnsignedDouble:
 		return Float64Type
 	case Char, NChar, Varchar, NVarchar, TinyText, Text, NText, MediumText, LongText, Enum, Set, Uuid, Clob, SysName:
 		return StringType

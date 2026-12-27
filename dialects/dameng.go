@@ -644,7 +644,7 @@ func (db *dameng) SQLType(c *schemas.Column) string {
 		return "TIMESTAMP WITH TIME ZONE"
 	case schemas.Float, schemas.UnsignedFloat:
 		res = "FLOAT"
-	case schemas.Real, schemas.Double:
+	case schemas.Real, schemas.Double, schemas.UnsignedDouble:
 		res = "REAL"
 	case schemas.Numeric, schemas.Decimal, "NUMBER":
 		res = "NUMERIC"

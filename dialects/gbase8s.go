@@ -583,7 +583,7 @@ func (db *gbase8s) SQLType(c *schemas.Column) string {
 		return "BIGINT"
 	case schemas.Real:
 		res = " SMALLFLOAT" // "REAL"
-	case schemas.UnsignedFloat, schemas.Double, schemas.Float:
+	case schemas.UnsignedFloat, schemas.Double, schemas.UnsignedDouble, schemas.Float:
 		res = "FLOAT" // "DOUBLE PRECISION"
 	case schemas.Decimal, schemas.Numeric, schemas.Number:
 		res = "NUMERIC" // DECIMAL

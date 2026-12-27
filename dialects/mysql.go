@@ -325,6 +325,12 @@ func (db *mysql) SQLType(c *schemas.Column) string {
 	case schemas.UnsignedFloat:
 		res = schemas.Float
 		isUnsigned = true
+	case schemas.UnsignedDouble:
+		res = schemas.Double
+		isUnsigned = true
+	case schemas.UnsignedDecimal:
+		res = schemas.Decimal
+		isUnsigned = true
 	default:
 		res = t
 	}

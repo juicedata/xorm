@@ -4,7 +4,21 @@
 
 package schemas
 
-import "testing"
+import (
+	"reflect"
+	"testing"
+)
+
+func TestUnsignedFloatingSQLType2Type(t *testing.T) {
+	for name, want := range map[string]reflect.Type{
+		"UNSIGNED FLOAT":  Float32Type,
+		"UNSIGNED DOUBLE": Float64Type,
+	} {
+		if got := SQLType2Type(SQLType{Name: name}); got != want {
+			t.Errorf("SQLType2Type(%s) = %v, want %v", name, got, want)
+		}
+	}
+}
 
 func TestUnsignedDecimalIsNumeric(t *testing.T) {
 	st := SQLType{Name: UnsignedDecimal}

@@ -229,7 +229,7 @@ func (db *sqlite3) SQLType(c *schemas.Column) string {
 		schemas.UnsignedSmallInt, schemas.MediumInt, schemas.Int, schemas.UnsignedInt,
 		schemas.BigInt, schemas.UnsignedBigInt, schemas.Integer:
 		return schemas.Integer
-	case schemas.Float, schemas.Double, schemas.Real:
+	case schemas.Float, schemas.Double, schemas.UnsignedDouble, schemas.Real:
 		return schemas.Real
 	case schemas.Decimal, schemas.Numeric:
 		return schemas.Numeric

@@ -609,7 +609,7 @@ func (db *oracle) SQLType(c *schemas.Column) string {
 		res = schemas.TimeStamp
 	case schemas.TimeStampz:
 		res = "TIMESTAMP WITH TIME ZONE"
-	case schemas.Float, schemas.UnsignedFloat, schemas.Double, schemas.Numeric, schemas.Decimal:
+	case schemas.Float, schemas.UnsignedFloat, schemas.Double, schemas.UnsignedDouble, schemas.Numeric, schemas.Decimal:
 		res = "NUMBER"
 	case schemas.Text, schemas.MediumText, schemas.LongText, schemas.Json:
 		res = "CLOB"
