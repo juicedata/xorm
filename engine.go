@@ -50,6 +50,8 @@ type Engine struct {
 
 	defaultTxOptions *sql.TxOptions
 
+	nowFunc func() time.Time // clock of the automatic time columns, nil means time.Now
+
 	options EngineOptions
 }
 
@@ -1360,9 +1362,29 @@ func (engine *Engine) Import(r io.Reader) ([]sql.Result, error) {
 	return session.Import(r)
 }
 
-// nowTime return current time
+// SetNowFunc sets the clock used to fill the columns tagged "created",
+// "updated" and "deleted" automatically, which is mainly useful to get
+// predictable times in tests. A nil now restores the default, time.Now.
+//
+// The returned time is converted to the database and application time zones as
+// usual. Nothing else uses this clock, and NoAutoTime still disables the
+// automatic "created" and "updated" times.
+//
+// The clock belongs to this engine only; on an EngineGroup it is set on the
+// master. SetNowFunc should be called before the engine is used concurrently,
+// and now must be safe for concurrent use if the engine is.
+func (engine *Engine) SetNowFunc(now func() time.Time) {
+	engine.nowFunc = now
+}
+
+// nowTime returns the current time of the engine's clock, both as the value to
+// store in col and in the time zone of the application
 func (engine *Engine) nowTime(col *schemas.Column) (any, time.Time, error) {
-	t := time.Now()
+	now := engine.nowFunc
+	if now == nil {
+		now = time.Now
+	}
+	t := now()
 	result, err := dialects.FormatColumnTime(engine.dialect, engine.DatabaseTZ, col, t)
 	if err != nil {
 		return nil, time.Time{}, err

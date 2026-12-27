@@ -7,6 +7,7 @@ package xorm
 import (
 	"errors"
 	"strconv"
+	"time"
 
 	"xorm.io/builder"
 	"xorm.io/xorm/caches"
@@ -140,22 +141,23 @@ func (session *Session) delete(beans []any, mustHaveConditions bool) (int64, err
 
 	realSQLWriter := builder.NewWriter()
 	deleteSQLWriter := builder.NewWriter()
-	if err := session.statement.WriteDelete(realSQLWriter, deleteSQLWriter, session.engine.nowTime); err != nil {
+	// keep the stored time, so that the same one is written back to the bean
+	var deletedTime time.Time
+	nowTime := func(col *schemas.Column) (any, time.Time, error) {
+		val, t, err := session.engine.nowTime(col)
+		deletedTime = t
+		return val, t, err
+	}
+	if err := session.statement.WriteDelete(realSQLWriter, deleteSQLWriter, nowTime); err != nil {
 		return 0, err
 	}
 
 	if session.statement.GetUnscoped() || table == nil || table.DeletedColumn() == nil { // tag "deleted" is disabled
 	} else {
-		deletedColumn := table.DeletedColumn()
-		_, t, err := session.engine.nowTime(deletedColumn)
-		if err != nil {
-			return 0, err
-		}
-
-		colName := deletedColumn.Name
+		colName := table.DeletedColumn().Name
 		session.afterClosures = append(session.afterClosures, func(bean any) {
 			col := table.GetColumn(colName)
-			setColumnTime(bean, col, t)
+			setColumnTime(bean, col, deletedTime)
 		})
 	}
 
