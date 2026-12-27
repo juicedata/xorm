@@ -151,7 +151,7 @@ func TestDumpSQLiteLargeText(t *testing.T) {
 
 	assertSync(t, new(TestDumpLargeText))
 
-	largeText := strings.Repeat("line\n", 1200)
+	largeText := strings.Repeat("line\n", 1200) + "'\\u000a\r\t\x00\x7f\u2603"
 	_, err := testEngine.Insert(&TestDumpLargeText{Body: largeText})
 	assert.NoError(t, err)
 
@@ -169,7 +169,7 @@ func TestDumpSQLiteLargeText(t *testing.T) {
 	assert.NoError(t, sess.Commit())
 
 	var got TestDumpLargeText
-	has, err := testEngine.Get(&got)
+	has, err := testEngine.Where("typeof(body) = 'text'").Get(&got)
 	assert.NoError(t, err)
 	assert.True(t, has)
 	assert.Equal(t, largeText, got.Body)

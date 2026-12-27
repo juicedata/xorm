@@ -533,26 +533,6 @@ func writeConcatWithChar(w io.Writer, value string) error {
 	return nil
 }
 
-func writeSQLiteUniStr(w io.Writer, value string) error {
-	var builder strings.Builder
-	builder.WriteString("unistr('")
-	for _, r := range value {
-		switch {
-		case r == '\'':
-			builder.WriteString("''")
-		case r == '\\':
-			builder.WriteString("\\\\")
-		case r < 0x20 || r == 0x7f:
-			fmt.Fprintf(&builder, "\\u%04x", r)
-		default:
-			builder.WriteRune(r)
-		}
-	}
-	builder.WriteString("')")
-	_, err := io.WriteString(w, builder.String())
-	return err
-}
-
 // dumpTables dump table structs and, unless opts.SchemaOnly is set, data to w with specify db type
 func (engine *Engine) dumpTables(ctx context.Context, tables []*schemas.Table, w io.Writer, opts DumpOptions, tp ...schemas.DBType) error {
 	var dstDialect dialects.Dialect
@@ -780,20 +760,19 @@ func (engine *Engine) dumpTables(ctx context.Context, tables []*schemas.Table, w
 							}
 						}
 					case dstDialect.URI().DBType == schemas.SQLITE:
-						if dstTable.Columns()[i].SQLType.IsBlob() {
-							// SQLite has its escape format
+						switch {
+						case dstTable.Columns()[i].SQLType.IsBlob():
 							if _, err := fmt.Fprintf(w, "X'%x'", s.String); err != nil {
 								return err
 							}
-						} else {
-							if controlCharactersRe.MatchString(s.String) {
-								if err := writeSQLiteUniStr(w, s.String); err != nil {
-									return err
-								}
-							} else {
-								if _, err := io.WriteString(w, "'"+strings.ReplaceAll(s.String, "'", "''")+"'"); err != nil {
-									return err
-								}
+						case controlCharactersRe.MatchString(s.String):
+							// Avoid deep concatenations and unistr(), which requires SQLite 3.50.
+							if _, err := fmt.Fprintf(w, "CAST(X'%x' AS TEXT)", s.String); err != nil {
+								return err
+							}
+						default:
+							if _, err := io.WriteString(w, "'"+strings.ReplaceAll(s.String, "'", "''")+"'"); err != nil {
+								return err
 							}
 						}
 					case dstDialect.URI().DBType == schemas.ORACLE && dstTable.Columns()[i].SQLType.IsTime():
