@@ -897,9 +897,15 @@ func (db *oracle) GetTables(queryer core.Queryer, ctx context.Context) ([]*schem
 
 func (db *oracle) GetIndexes(queryer core.Queryer, ctx context.Context, tableName string) (map[string]*schemas.Index, error) {
 	args := []any{tableName}
+	// Function-based and DESC keys are stored as hidden columns. An index using one
+	// can't be described by its columns, so skip it as a whole rather than return a
+	// part of it, which Sync would compare and drop.
 	s := "SELECT t.column_name,i.uniqueness,i.index_name FROM user_ind_columns t,user_indexes i " +
 		"WHERE t.index_name = i.index_name and t.table_name = i.table_name and t.table_name =:1 " +
 		"AND NOT EXISTS (SELECT 1 FROM user_constraints c WHERE c.index_name=i.index_name AND c.constraint_type IN ('P','U')) " +
+		"AND NOT EXISTS (SELECT 1 FROM user_ind_columns k JOIN user_tab_cols h " +
+		"ON h.table_name=k.table_name AND h.column_name=k.column_name " +
+		"WHERE k.index_name=i.index_name AND k.table_name=i.table_name AND h.hidden_column='YES') " +
 		"ORDER BY i.index_name, t.column_position"
 
 	rows, err := queryer.QueryContext(ctx, s, args...)
