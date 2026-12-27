@@ -720,12 +720,19 @@ func (db *mysql) CreateTableSQL(ctx context.Context, queryer core.Queryer, table
 	}
 
 	charset := table.Charset
-	if len(charset) == 0 {
+	// A collation implies its charset, and MySQL rejects a mismatched pair, so the
+	// connection charset is only a fallback for tables without a collation, e.g. a
+	// latin1 table read back by DBMetas over a utf8mb4 connection.
+	if len(charset) == 0 && len(table.Collation) == 0 {
 		charset = db.URI().Charset
 	}
 	if len(charset) != 0 {
 		b.WriteString(" DEFAULT CHARSET ")
 		b.WriteString(charset)
+	}
+	if len(table.Collation) != 0 {
+		b.WriteString(" COLLATE ")
+		b.WriteString(table.Collation)
 	}
 
 	if db.rowFormat != "" {

@@ -232,3 +232,43 @@ func TestMySQLCreateTableOptions(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Contains(t, sqlText, " ROW_FORMAT=DYNAMIC")
 }
+
+func TestMySQLCreateTableCollation(t *testing.T) {
+	const prefix = "CREATE TABLE IF NOT EXISTS `t` (`name` VARCHAR(20)"
+	for _, tt := range []struct {
+		name, uriCharset, charset, collation, colCollation, want string
+	}{
+		{"unset", "", "", "", "", " NULL)"},
+		{"unset keeps connection charset", "utf8mb4", "", "", "", " NULL) DEFAULT CHARSET utf8mb4"},
+		{"collation only", "", "", "utf8_unicode_ci", "", " NULL) COLLATE utf8_unicode_ci"},
+		{"explicit charset", "utf8mb4", "utf8", "utf8_unicode_ci", "", " NULL) DEFAULT CHARSET utf8 COLLATE utf8_unicode_ci"},
+		{"collation wins over connection charset", "utf8mb4", "", "latin1_swedish_ci", "", " NULL) COLLATE latin1_swedish_ci"},
+		{"column override", "", "", "utf8mb4_unicode_ci", "utf8mb4_bin", " COLLATE utf8mb4_bin NULL) COLLATE utf8mb4_unicode_ci"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			d := QueryDialect(schemas.MYSQL)
+			assert.NoError(t, d.Init(&URI{DBType: schemas.MYSQL, DBName: "test", Charset: tt.uriCharset}))
+
+			// start from a table read back by GetTables, as DBMetas and the dump functions do
+			q, _ := newFakeQueryer(t, fakeResult{
+				match: "`TABLES`",
+				cols:  []string{"TABLE_NAME", "ENGINE", "AUTO_INCREMENT", "TABLE_COMMENT", "TABLE_COLLATION"},
+				rows:  [][]driver.Value{{"t", "", nil, nil, tt.collation}},
+			})
+			tables, err := d.GetTables(q, context.Background())
+			assert.NoError(t, err)
+			if !assert.Len(t, tables, 1) {
+				return
+			}
+			tb := tables[0]
+			tb.Charset = tt.charset
+			col := schemas.NewColumn("name", "", schemas.SQLType{Name: schemas.Varchar}, 20, 0, true)
+			col.Collation = tt.colCollation
+			tb.AddColumn(col)
+
+			sqlText, _, err := d.CreateTableSQL(context.Background(), nil, tb, "")
+			assert.NoError(t, err)
+			assert.Equal(t, prefix+tt.want, sqlText)
+		})
+	}
+}

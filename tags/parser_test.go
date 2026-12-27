@@ -5,6 +5,7 @@
 package tags
 
 import (
+	"context"
 	"reflect"
 	"strings"
 	"testing"
@@ -858,4 +859,33 @@ func TestParseWithCacheAndWarningsIsStable(t *testing.T) {
 	_, warnings, err := parser.ParseWithCacheAndWarnings(reflect.ValueOf(new(StructWithCachedWarning)))
 	assert.NoError(t, err)
 	assert.Len(t, warnings, 1)
+}
+
+type structWithCollations struct {
+	Name  string `xorm:"varchar(20)"`
+	Code  string `xorm:"varchar(20) collate utf8mb4_general_ci"`
+	Token string `xorm:"varchar(20) collate utf8mb4_general_ci"`
+}
+
+func (structWithCollations) TableCollations() []*schemas.Collation {
+	return []*schemas.Collation{
+		{Name: "utf8mb4_unicode_ci"},
+		{Name: "utf8mb4_bin", Column: "token"},
+	}
+}
+
+func TestParseWithTableCollations(t *testing.T) {
+	dialect := dialects.QueryDialect(schemas.MYSQL)
+	assert.NoError(t, dialect.Init(&dialects.URI{DBType: schemas.MYSQL, DBName: "test"}))
+	parser := NewParser("xorm", dialect, names.SnakeMapper{}, names.SnakeMapper{}, caches.NewManager())
+
+	table, err := parser.Parse(reflect.ValueOf(new(structWithCollations)))
+	assert.NoError(t, err)
+	assert.Equal(t, "utf8mb4_unicode_ci", table.Collation)
+
+	sqlText, _, err := dialect.CreateTableSQL(context.Background(), nil, table, "")
+	assert.NoError(t, err)
+	assert.Equal(t, "CREATE TABLE IF NOT EXISTS `struct_with_collations` (`name` VARCHAR(20) NULL, "+
+		"`code` VARCHAR(20) COLLATE utf8mb4_general_ci NULL, "+
+		"`token` VARCHAR(20) COLLATE utf8mb4_bin NULL) COLLATE utf8mb4_unicode_ci", sqlText)
 }
