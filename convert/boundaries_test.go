@@ -47,12 +47,30 @@ func TestAsInt64Boundaries(t *testing.T) {
 }
 
 func TestAsUint64Boundaries(t *testing.T) {
+	maxU, maxU8, maxU16 := uint(math.MaxUint), uint8(math.MaxUint8), uint16(math.MaxUint16)
+	maxU32, maxU64 := uint32(math.MaxUint32), uint64(math.MaxUint64)
 	tests := []struct {
 		name    string
 		in      any
 		want    uint64
 		wantErr error
 	}{
+		{"*uint max", &maxU, math.MaxUint, nil},
+		{"*uint8 max", &maxU8, math.MaxUint8, nil},
+		{"*uint16 max", &maxU16, math.MaxUint16, nil},
+		{"*uint32 max", &maxU32, math.MaxUint32, nil},
+		{"*uint64 max", &maxU64, math.MaxUint64, nil},
+		{"nil *uint", (*uint)(nil), 0, nil},
+		{"nil *uint8", (*uint8)(nil), 0, nil},
+		{"nil *uint16", (*uint16)(nil), 0, nil},
+		{"nil *uint32", (*uint32)(nil), 0, nil},
+		{"nil *uint64", (*uint64)(nil), 0, nil},
+		{"NullUint32 max", &NullUint32{Uint32: math.MaxUint32, Valid: true}, math.MaxUint32, nil},
+		{"NullUint64 max", &NullUint64{Uint64: math.MaxUint64, Valid: true}, math.MaxUint64, nil},
+		{"invalid NullUint32", &NullUint32{Uint32: 7}, 0, nil},
+		{"invalid NullUint64", &NullUint64{Uint64: 7}, 0, nil},
+		{"nil *NullUint32", (*NullUint32)(nil), 0, nil},
+		{"nil *NullUint64", (*NullUint64)(nil), 0, nil},
 		{"max uint64 string", "18446744073709551615", math.MaxUint64, nil},
 		{"negative int wraps", -1, math.MaxUint64, nil},
 		{"min int64 wraps", int64(math.MinInt64), 1 << 63, nil},

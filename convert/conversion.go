@@ -272,6 +272,11 @@ func Assign(dest, src any, originalLocation, convertedLocation *time.Location) e
 				*d = uint16(s.Uint32)
 			}
 			return nil
+		case *uint32:
+			if s.Valid {
+				*d = s.Uint32
+			}
+			return nil
 		case *uint:
 			if s.Valid {
 				*d = uint(s.Uint32)

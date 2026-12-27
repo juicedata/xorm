@@ -134,6 +134,31 @@ func AsUint64(src any) (uint64, error) {
 		return uint64(v), nil
 	case uint64:
 		return v, nil
+	case *uint:
+		if v == nil {
+			return 0, nil
+		}
+		return uint64(*v), nil
+	case *uint8:
+		if v == nil {
+			return 0, nil
+		}
+		return uint64(*v), nil
+	case *uint16:
+		if v == nil {
+			return 0, nil
+		}
+		return uint64(*v), nil
+	case *uint32:
+		if v == nil {
+			return 0, nil
+		}
+		return uint64(*v), nil
+	case *uint64:
+		if v == nil {
+			return 0, nil
+		}
+		return *v, nil
 	case []byte:
 		return strconv.ParseUint(string(v), 10, 64)
 	case string:
@@ -144,6 +169,16 @@ func AsUint64(src any) (uint64, error) {
 		return uint64(v.Int32), nil
 	case *sql.NullInt64:
 		return uint64(v.Int64), nil
+	case *NullUint32:
+		if v == nil || !v.Valid {
+			return 0, nil
+		}
+		return uint64(v.Uint32), nil
+	case *NullUint64:
+		if v == nil || !v.Valid {
+			return 0, nil
+		}
+		return v.Uint64, nil
 	}
 
 	rv := reflect.ValueOf(src)
