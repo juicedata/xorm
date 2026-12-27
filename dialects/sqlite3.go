@@ -377,6 +377,8 @@ func parseString(colStr string) *schemas.Column {
 	return col
 }
 
+var sqlite3TablePrimaryKeyReg = regexp.MustCompile(`(?i)^PRIMARY\s+KEY\b`)
+
 func (db *sqlite3) GetColumns(queryer core.Queryer, ctx context.Context, tableName string) ([]string, map[string]*schemas.Column, error) {
 	args := []any{tableName}
 	s := "SELECT sql FROM sqlite_master WHERE type='table' and name = ?"
@@ -411,15 +413,20 @@ func (db *sqlite3) GetColumns(queryer core.Queryer, ctx context.Context, tableNa
 	cols := make(map[string]*schemas.Column)
 	colSeq := make([]string, 0)
 
+	commaSpace := regexp.MustCompile(`,\s`)
 	for _, colStr := range colCreates {
-		reg = regexp.MustCompile(`,\s`)
-		colStr = reg.ReplaceAllString(colStr, ",")
-		if strings.HasPrefix(strings.TrimSpace(colStr), "PRIMARY KEY") {
-			parts := strings.Split(strings.TrimSpace(colStr), "(")
+		colStr = strings.TrimSpace(colStr)
+		// Whitespace after a closing parenthesis can be a separate match.
+		if colStr == "" {
+			continue
+		}
+		colStr = commaSpace.ReplaceAllString(colStr, ",")
+		if sqlite3TablePrimaryKeyReg.MatchString(colStr) {
+			parts := strings.Split(colStr, "(")
 			if len(parts) == 2 {
 				pkCols := strings.Split(strings.TrimRight(strings.TrimSpace(parts[1]), ")"), ",")
 				for _, pk := range pkCols {
-					if col, ok := cols[strings.Trim(strings.TrimSpace(pk), "`")]; ok {
+					if col, ok := cols[strings.Trim(strings.TrimSpace(pk), "`[]'\"")]; ok {
 						col.IsPrimaryKey = true
 					}
 				}
