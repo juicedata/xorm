@@ -826,10 +826,25 @@ func (session *Session) PingContext(ctx context.Context) error {
 	return session.DB().PingContext(ctx)
 }
 
-// disable version check
-func (session *Session) NoVersionCheck() *Session {
+// NoVersionAction disables all automatic handling of the "version" column for
+// the next Insert or Update, not only the optimistic lock check:
+//   - Update neither adds the "version = ?" condition nor increments the
+//     version, in the database or in the bean.
+//   - Insert stores the version held by the bean instead of the initial 1 and
+//     does not change the bean's version.
+//
+// A non-zero version in a bean used as a condition, e.g. by Delete, is still
+// an ordinary condition.
+func (session *Session) NoVersionAction() *Session {
 	session.statement.CheckVersion = false
 	return session
+}
+
+// NoVersionCheck disables all automatic handling of the "version" column.
+//
+// Deprecated: use NoVersionAction instead, which behaves identically.
+func (session *Session) NoVersionCheck() *Session {
+	return session.NoVersionAction()
 }
 
 func SetDefaultJSONHandler(jsonHandler json.Interface) {
