@@ -483,7 +483,16 @@ func (session *Session) row2Slice(rows *core.Rows, fields []string, types []*sql
 	return scanResults, nil
 }
 
-func setJSON(fieldValue *reflect.Value, fieldType reflect.Type, scanResult any) error {
+// unmarshalColumn decodes the JSON data of a column. The error names the table and column
+// but deliberately leaves out the data, which may be sensitive.
+func unmarshalColumn(table *schemas.Table, col *schemas.Column, data []byte, dest any) error {
+	if err := json.DefaultJSONHandler.Unmarshal(data, dest); err != nil {
+		return fmt.Errorf("decode JSON of column %s.%s: %w", table.Name, col.Name, err)
+	}
+	return nil
+}
+
+func setJSON(table *schemas.Table, col *schemas.Column, fieldValue *reflect.Value, fieldType reflect.Type, scanResult any) error {
 	bs, ok := convert.AsBytes(scanResult)
 	if !ok {
 		return fmt.Errorf("unsupported database data type: %#v", scanResult)
@@ -498,13 +507,13 @@ func setJSON(fieldValue *reflect.Value, fieldType reflect.Type, scanResult any) 
 	}
 
 	if fieldValue.CanAddr() {
-		err := json.DefaultJSONHandler.Unmarshal(bs, fieldValue.Addr().Interface())
+		err := unmarshalColumn(table, col, bs, fieldValue.Addr().Interface())
 		if err != nil {
 			return err
 		}
 	} else {
 		x := reflect.New(fieldType)
-		err := json.DefaultJSONHandler.Unmarshal(bs, x.Interface())
+		err := unmarshalColumn(table, col, bs, x.Interface())
 		if err != nil {
 			return err
 		}
@@ -553,7 +562,7 @@ func asKind(vv reflect.Value, tp reflect.Type) (any, error) {
 
 var uint8ZeroValue = reflect.ValueOf(uint8(0))
 
-func (session *Session) convertBeanField(col *schemas.Column, fieldValue *reflect.Value, scanResult any) error {
+func (session *Session) convertBeanField(table *schemas.Table, col *schemas.Column, fieldValue *reflect.Value, scanResult any) error {
 	v, ok := scanResult.(*any)
 	if ok {
 		scanResult = *v
@@ -595,7 +604,7 @@ func (session *Session) convertBeanField(col *schemas.Column, fieldValue *reflec
 	fieldType := fieldValue.Type()
 
 	if col.IsJSON {
-		return setJSON(fieldValue, fieldType, scanResult)
+		return setJSON(table, col, fieldValue, fieldType, scanResult)
 	}
 
 	switch fieldType.Kind() {
@@ -606,7 +615,7 @@ func (session *Session) convertBeanField(col *schemas.Column, fieldValue *reflec
 		} else {
 			e = fieldValue.Elem()
 		}
-		if err := session.convertBeanField(col, &e, scanResult); err != nil {
+		if err := session.convertBeanField(table, col, &e, scanResult); err != nil {
 			return err
 		}
 		if fieldValue.IsNil() {
@@ -614,13 +623,13 @@ func (session *Session) convertBeanField(col *schemas.Column, fieldValue *reflec
 		}
 		return nil
 	case reflect.Complex64, reflect.Complex128:
-		return setJSON(fieldValue, fieldType, scanResult)
+		return setJSON(table, col, fieldValue, fieldType, scanResult)
 	case reflect.Slice:
 		bs, ok := convert.AsBytes(scanResult)
 		if ok && fieldType.Elem().Kind() == reflect.Uint8 {
 			if col.SQLType.IsText() {
 				x := reflect.New(fieldType)
-				err := json.DefaultJSONHandler.Unmarshal(bs, x.Interface())
+				err := unmarshalColumn(table, col, bs, x.Interface())
 				if err != nil {
 					return err
 				}
@@ -635,7 +644,7 @@ func (session *Session) convertBeanField(col *schemas.Column, fieldValue *reflec
 		if ok && fieldType.Elem().Kind() == reflect.Uint8 {
 			if col.SQLType.IsText() {
 				x := reflect.New(fieldType)
-				err := json.DefaultJSONHandler.Unmarshal(bs, x.Interface())
+				err := unmarshalColumn(table, col, bs, x.Interface())
 				if err != nil {
 					return err
 				}
@@ -721,7 +730,22 @@ func (session *Session) convertBeanField(col *schemas.Column, fieldValue *reflec
 		}
 	} // switch fieldType.Kind()
 
-	return convert.AssignValue(fieldValue.Addr(), scanResult)
+	dest := fieldValue.Addr()
+	err := convert.AssignValue(dest, scanResult)
+	if err == nil {
+		return nil
+	}
+	// AssignValue decodes untagged collections as JSON unless a scanner handles them.
+	switch fieldType.Kind() {
+	case reflect.Slice, reflect.Map, reflect.Struct, reflect.Array:
+		if _, scanner := dest.Interface().(sql.Scanner); scanner {
+			return err
+		}
+		if _, ok := convert.AsBytes(scanResult); ok {
+			return fmt.Errorf("decode JSON of column %s.%s: %w", table.Name, col.Name, err)
+		}
+	}
+	return err
 }
 
 func (session *Session) slice2Bean(scanResults []any, columnsSchema *ColumnsSchema, fields []string, bean any, dataStruct *reflect.Value, table *schemas.Table, needPK bool) (schemas.PK, error) {
@@ -744,7 +768,7 @@ func (session *Session) slice2Bean(scanResults []any, columnsSchema *ColumnsSche
 			continue
 		}
 
-		if err := session.convertBeanField(col, fieldValue, scanResults[i]); err != nil {
+		if err := session.convertBeanField(table, col, fieldValue, scanResults[i]); err != nil {
 			return nil, err
 		}
 		if needPK && col.IsPrimaryKey {
