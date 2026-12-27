@@ -341,6 +341,11 @@ func (statement *Statement) GenExistSQL(bean ...any) (string, []any, error) {
 		return statement.Limit(1).GenGetSQL(b)
 	}
 
+	// Without a reference table the primary key columns are unknown, so report an ID condition instead of ignoring it.
+	if err := statement.ProcessIDParam(); err != nil {
+		return "", nil, err
+	}
+
 	buf := builder.NewWriter()
 	switch statement.dialect.URI().DBType {
 	case schemas.MSSQL:

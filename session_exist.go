@@ -10,12 +10,15 @@ func (session *Session) Exist(bean ...any) (bool, error) {
 		defer session.Close()
 	}
 
-	if session.statement.LastError != nil {
-		return false, session.statement.LastError
+	if err := session.statement.LastError; err != nil {
+		session.resetStatement()
+		return false, err
 	}
 
 	sqlStr, args, err := session.statement.GenExistSQL(bean...)
 	if err != nil {
+		// queryRows normally clears the statement, but no query will run here.
+		session.resetStatement()
 		return false, err
 	}
 

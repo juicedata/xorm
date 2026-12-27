@@ -266,6 +266,14 @@ func TestGenExistSQLNoRefTable(t *testing.T) {
 	_, _, err = s.GenExistSQL()
 	assert.ErrorIs(t, err, ErrTableNotFound)
 
+	// an ID cannot be resolved without a reference table, whatever the dialect
+	for _, db := range []schemas.DBType{schemas.MYSQL, schemas.POSTGRES, schemas.SQLITE, schemas.MSSQL, schemas.ORACLE} {
+		sql, args, err = newNoRef(db).ID(schemas.PK{1, 2}).GenExistSQL()
+		assert.True(t, IsIDConditionWithNoTableErr(err), "%s: unexpected error: %v", db, err)
+		assert.Empty(t, sql)
+		assert.Nil(t, args)
+	}
+
 	// non-struct pointer beans don't set the ref table
 	s = newTypedStatement(t, schemas.MYSQL)
 	var n int
