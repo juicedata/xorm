@@ -689,6 +689,24 @@ func TestResolveVarcharWidenSyncActionMaxBlockedByDependenciesWarns(t *testing.T
 	}
 }
 
+func TestIsVarcharToVarcharRequiresSameFamily(t *testing.T) {
+	cases := []struct {
+		expected, actual string
+		want             bool
+	}{
+		{"VARCHAR(255)", "VARCHAR(64)", true},
+		{"NVARCHAR(255)", "NVARCHAR(64)", true},
+		{"VARCHAR(255)", "NVARCHAR(64)", false},
+		{"NVARCHAR(255)", "VARCHAR(64)", false},
+		{"TEXT", "VARCHAR(64)", false},
+	}
+	for _, c := range cases {
+		if got := isVarcharToVarchar(c.expected, c.actual); got != c.want {
+			t.Fatalf("isVarcharToVarchar(%q, %q) = %v, want %v", c.expected, c.actual, got, c.want)
+		}
+	}
+}
+
 func TestResolveVarcharWidenSyncActionNVarcharMaxModifies(t *testing.T) {
 	features := dialects.ColumnSyncFeatures{TextFromVarchar: true, VarcharLengthChange: true}
 

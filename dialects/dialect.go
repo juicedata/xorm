@@ -167,6 +167,11 @@ type ColumnCommentModifier interface {
 	ModifyColumnCommentSQL(tableName string, col *schemas.Column) string
 }
 
+// ColumnLengthModifier is implemented by a dialect whose ModifyColumnSQL would change more than the length of a varchar column.
+type ColumnLengthModifier interface {
+	ModifyColumnLengthSQL(tableName string, expected, actual *schemas.Column) string
+}
+
 // Base represents a basic dialect and all real dialects could embed this struct
 type Base struct {
 	dialect Dialect

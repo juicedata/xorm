@@ -203,3 +203,48 @@ func TestMssqlCompareUUIDWithDefaultVarchar(t *testing.T) {
 		})
 	}
 }
+
+// TestMssqlModifyColumnLengthSQL checks that widening restates the database
+// column's own type name, collation and nullability and only changes length.
+func TestMssqlModifyColumnLengthSQL(t *testing.T) {
+	dialect := newTestMSSQL(t, "NVARCHAR").(ColumnLengthModifier)
+
+	tests := []struct {
+		name     string
+		expected *schemas.Column
+		actual   *schemas.Column
+		want     string
+	}{
+		{
+			"varchar behind nvarchar default stays varchar",
+			&schemas.Column{Name: "c", SQLType: schemas.SQLType{Name: schemas.Varchar}, Length: 255, Nullable: false},
+			&schemas.Column{Name: "c", SQLType: schemas.SQLType{Name: schemas.Varchar}, Length: 64, Nullable: true, Collation: "Latin1_General_CS_AS"},
+			`ALTER TABLE [tbl] ALTER COLUMN [c] VARCHAR(255) COLLATE Latin1_General_CS_AS NULL`,
+		},
+		{
+			"unbounded expectation becomes MAX and keeps NOT NULL",
+			&schemas.Column{Name: "c", SQLType: schemas.SQLType{Name: schemas.Text}},
+			&schemas.Column{Name: "c", SQLType: schemas.SQLType{Name: schemas.NVarchar}, Length: 64, Collation: "SQL_Latin1_General_CP1_CI_AS"},
+			`ALTER TABLE [tbl] ALTER COLUMN [c] NVARCHAR(MAX) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL`,
+		},
+		{
+			"legacy text does not accept a length",
+			&schemas.Column{Name: "c", SQLType: schemas.SQLType{Name: schemas.Text}},
+			&schemas.Column{Name: "c", SQLType: schemas.SQLType{Name: schemas.Text}, Length: 16},
+			`ALTER TABLE [tbl] ALTER COLUMN [c] NVARCHAR(MAX) NOT NULL`,
+		},
+		{
+			"unknown collation is not restated",
+			&schemas.Column{Name: "c", SQLType: schemas.SQLType{Name: schemas.Varchar}, Length: 100},
+			&schemas.Column{Name: "c", SQLType: schemas.SQLType{Name: schemas.Varchar}, Length: 50},
+			`ALTER TABLE [tbl] ALTER COLUMN [c] VARCHAR(100) NOT NULL`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := dialect.ModifyColumnLengthSQL("tbl", tt.expected, tt.actual); got != tt.want {
+				t.Fatalf("ModifyColumnLengthSQL() = %s, want %s", got, tt.want)
+			}
+		})
+	}
+}

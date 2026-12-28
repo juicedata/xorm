@@ -83,15 +83,14 @@ func resolveColumnTypeSyncAction(features dialects.ColumnSyncFeatures, compariso
 	actualType := comparison.Type.Actual
 
 	switch {
+	case uuidChangesStringFamily(comparison):
+		return columnTypeSyncActionNone
 	case expectedType == schemas.Text && strings.HasPrefix(actualType, schemas.Varchar):
 		if features.TextFromVarchar {
 			return columnTypeSyncActionModify
 		}
 		return columnTypeSyncActionWarnTextFromVarchar
 	case isVarcharToVarchar(expectedType, actualType):
-		if uuidChangesStringFamily(comparison) {
-			return columnTypeSyncActionNone
-		}
 		if features.VarcharLengthChange && comparison.Actual.Length < comparison.Expected.Length {
 			return columnTypeSyncActionModifyVarcharExpand
 		}
@@ -107,7 +106,10 @@ func resolveColumnTypeSyncAction(features dialects.ColumnSyncFeatures, compariso
 // nor resolveVarcharWidenSyncAction (below) needs anything past this,
 // since no dialect aliases varchar to or from another type name.
 func isVarcharToVarchar(expectedType, actualType string) bool {
-	return hasVarcharPrefix(actualType) && hasVarcharPrefix(expectedType)
+	// Both sides must be in the same family: turning VARCHAR into NVARCHAR
+	// (or back) is a type change, not a length change.
+	return (strings.HasPrefix(actualType, schemas.Varchar) && strings.HasPrefix(expectedType, schemas.Varchar)) ||
+		(strings.HasPrefix(actualType, schemas.NVarchar) && strings.HasPrefix(expectedType, schemas.NVarchar))
 }
 
 // hasVarcharPrefix also accepts NVARCHAR, which mssql renders for varchar
@@ -362,6 +364,13 @@ func buildColumnSyncDecision(features dialects.ColumnSyncFeatures, comparison di
 	return decision
 }
 
+func modifyColumnTypeSQL(dialect dialects.Dialect, tableName string, expected, actual *schemas.Column) string {
+	if modifier, ok := dialect.(dialects.ColumnLengthModifier); ok {
+		return modifier.ModifyColumnLengthSQL(tableName, expected, actual)
+	}
+	return dialect.ModifyColumnSQL(tableName, expected)
+}
+
 // applyColumnSyncDecision executes at most one statement for the column
 // (ModifyColumnSQL, or ModifyColumnCommentSQL for a comment-only
 // decision), then logs the default/nullable warnings. It mirrors v1's
@@ -385,11 +394,11 @@ func applyColumnSyncDecision(session *Session, tableName, tableNameWithSchema st
 	case columnTypeSyncActionModifyVarcharExpand:
 		engine.logger.Infof("Table %s column %s change type from varchar(%d) to varchar(%d)\n",
 			tableNameWithSchema, expected.Name, actual.Length, expected.Length)
-		_, err = session.exec(engine.dialect.ModifyColumnSQL(tableNameWithSchema, expected))
+		_, err = session.exec(modifyColumnTypeSQL(engine.dialect, tableNameWithSchema, expected, actual))
 	case columnTypeSyncActionModify:
 		engine.logger.Infof("Table %s column %s change type from %s to %s\n",
 			tableNameWithSchema, expected.Name, comparison.Type.Actual, comparison.Type.Expected)
-		_, err = session.exec(engine.dialect.ModifyColumnSQL(tableNameWithSchema, expected))
+		_, err = session.exec(modifyColumnTypeSQL(engine.dialect, tableNameWithSchema, expected, actual))
 	case columnTypeSyncActionWarn:
 		warnings = append(warnings, SyncWarning{
 			Kind: SyncWarningColumnTypeMismatch, Table: tableName, Object: SyncWarningObjectColumn, Name: expected.Name,

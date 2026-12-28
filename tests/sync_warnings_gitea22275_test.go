@@ -566,6 +566,15 @@ func TestSyncWarningSQLiteBoolDefaultRoundTrip(t *testing.T) {
 	})
 }
 
+// mssqlDefaultVarcharType returns the string type mssql renders for a plain
+// varchar struct column ("VARCHAR" or "NVARCHAR", per -default_varchar).
+func mssqlDefaultVarcharType() string {
+	if strings.HasPrefix(testEngine.Dialect().SQLType(&schemas.Column{SQLType: schemas.SQLType{Name: schemas.Varchar}}), "NVARCHAR") {
+		return "NVARCHAR"
+	}
+	return "VARCHAR"
+}
+
 // TestSyncWarningMSSQLVarcharLengthChangeApplied checks that mssql widens a
 // database VARCHAR(64) column to VARCHAR(255) when the struct asks for it
 // (ColumnSyncFeatures.VarcharLengthChange is enabled for mssql), without
@@ -581,7 +590,7 @@ func TestSyncWarningMSSQLVarcharLengthChangeApplied(t *testing.T) {
 	defer dropTestTable(tableName)
 
 	_, err := testEngine.Exec(fmt.Sprintf(
-		"CREATE TABLE %s (id BIGINT NOT NULL PRIMARY KEY, lower_name VARCHAR(64) NOT NULL)", qualifiedTableName(tableName)))
+		"CREATE TABLE %s (id BIGINT NOT NULL PRIMARY KEY, lower_name %s(64) NOT NULL)", qualifiedTableName(tableName), mssqlDefaultVarcharType()))
 	assert.NoError(t, err)
 	assertTableVisible(t, tableName)
 
@@ -616,7 +625,7 @@ func TestSyncWarningMSSQLTextFromVarcharApplied(t *testing.T) {
 	defer dropTestTable(tableName)
 
 	_, err := testEngine.Exec(fmt.Sprintf(
-		"CREATE TABLE %s (id BIGINT NOT NULL PRIMARY KEY, description VARCHAR(64) NOT NULL)", qualifiedTableName(tableName)))
+		"CREATE TABLE %s (id BIGINT NOT NULL PRIMARY KEY, description %s(64) NOT NULL)", qualifiedTableName(tableName), mssqlDefaultVarcharType()))
 	assert.NoError(t, err)
 	assertTableVisible(t, tableName)
 
@@ -637,33 +646,54 @@ func TestSyncWarningMSSQLTextFromVarcharApplied(t *testing.T) {
 		"expected description to become VARCHAR(MAX)")
 }
 
-// TestSyncWarningMSSQLVarcharWidenKeepsDefault guards the mssql ALTER COLUMN
-// path: it must not render a DEFAULT clause (a syntax error there), so a
-// column with a default constraint still widens.
-func TestSyncWarningMSSQLVarcharWidenKeepsDefault(t *testing.T) {
+func TestSyncWarningMSSQLVarcharWidenKeepsDefinition(t *testing.T) {
 	assert.NoError(t, PrepareEngine())
 	if testEngine.Dialect().URI().DBType != schemas.MSSQL {
 		t.Skip("mssql only")
 	}
 
-	const tableName = "sync_warning_mssql_varchar_widen_default"
+	const tableName = "sync_warning_mssql_varchar_widen_definition"
 	dropTestTable(tableName)
 	defer dropTestTable(tableName)
 
 	_, err := testEngine.Exec(fmt.Sprintf(
-		"CREATE TABLE %s (id BIGINT NOT NULL PRIMARY KEY, nick NVARCHAR(64) NOT NULL DEFAULT 'x')",
+		"CREATE TABLE %s (id BIGINT NOT NULL PRIMARY KEY, "+
+			"sha1 VARCHAR(40) NULL, "+
+			"name VARCHAR(64) COLLATE Latin1_General_BIN2 NULL DEFAULT 'x', "+
+			"nick NVARCHAR(64) COLLATE Latin1_General_BIN2 NULL DEFAULT 'x', "+
+			"note VARCHAR(64) COLLATE Latin1_General_BIN2 NULL)",
 		qualifiedTableName(tableName)))
+	assert.NoError(t, err)
+	_, err = testEngine.Exec(fmt.Sprintf(
+		"CREATE INDEX IDX_sync_mssql_widen_definition ON %s (name, nick)", qualifiedTableName(tableName)))
+	assert.NoError(t, err)
+	_, err = testEngine.Exec(fmt.Sprintf(
+		"CREATE UNIQUE INDEX UQE_sync_mssql_widen_sha1 ON %s (sha1)", qualifiedTableName(tableName)))
 	assert.NoError(t, err)
 	assertTableVisible(t, tableName)
 
-	type SyncWarningMSSQLVarcharWidenDefault struct {
-		Id   int64  `xorm:"pk"`
+	type SyncWarningMSSQLVarcharWidenDefinition struct {
+		Id   int64 `xorm:"pk"`
+		Sha1 string
+		Name string `xorm:"VARCHAR(255) NOT NULL DEFAULT 'x'"`
 		Nick string `xorm:"NVARCHAR(255) NOT NULL DEFAULT 'x'"`
+		Note string `xorm:"TEXT NOT NULL"`
 	}
-	assert.NoError(t, testEngine.Table(tableName).Sync(new(SyncWarningMSSQLVarcharWidenDefault)))
+	assert.NoError(t, testEngine.Table(tableName).Sync(new(SyncWarningMSSQLVarcharWidenDefinition)))
+	sha1 := columnFromDBMetas(t, tableName, "sha1")
+	assert.Equal(t, schemas.Varchar, sha1.SQLType.Name)
+	assert.EqualValues(t, 255, sha1.Length)
 
-	col := columnFromDBMetas(t, tableName, "nick")
-	assert.EqualValues(t, 255, col.Length)
+	for columnName, want := range map[string]struct {
+		typeName string
+		length   int64
+	}{"name": {schemas.Varchar, 255}, "nick": {schemas.NVarchar, 255}, "note": {schemas.Varchar, -1}} {
+		col := columnFromDBMetas(t, tableName, columnName)
+		assert.Equal(t, want.typeName, col.SQLType.Name)
+		assert.Equal(t, want.length, col.Length)
+		assert.Equal(t, "Latin1_General_BIN2", col.Collation)
+		assert.True(t, col.Nullable)
+	}
 }
 
 // TestSyncWarningMSSQLWidenReportsDefaultMismatch checks that widening a
@@ -734,6 +764,44 @@ func TestSyncWarningMSSQLTextFromVarcharBlockedByIndex(t *testing.T) {
 
 	col := columnFromDBMetas(t, tableName, "note")
 	assert.EqualValues(t, 64, col.Length, "indexed column must stay bounded")
+}
+
+// TestSyncWarningMSSQLVarcharFamilyMismatchKeepsFamily creates the column in the
+// string family opposite to the configured default varchar type. Sync must not
+// fail or switch the column's family, even when a default constraint depends on
+// it.
+func TestSyncWarningMSSQLVarcharFamilyMismatchKeepsFamily(t *testing.T) {
+	assert.NoError(t, PrepareEngine())
+	if testEngine.Dialect().URI().DBType != schemas.MSSQL {
+		t.Skip("mssql only")
+	}
+
+	rawType := "VARCHAR"
+	if mssqlDefaultVarcharType() == "VARCHAR" {
+		rawType = "NVARCHAR"
+	}
+
+	const tableName = "sync_warning_mssql_varchar_family_mismatch"
+	dropTestTable(tableName)
+	defer dropTestTable(tableName)
+
+	_, err := testEngine.Exec(fmt.Sprintf(
+		"CREATE TABLE %s (id BIGINT NOT NULL PRIMARY KEY, nick %s(64) NOT NULL DEFAULT 'x', note %s(64) NOT NULL DEFAULT 'y')",
+		qualifiedTableName(tableName), rawType, rawType))
+	assert.NoError(t, err)
+	assertTableVisible(t, tableName)
+
+	type SyncWarningMSSQLVarcharFamilyMismatch struct {
+		Id   int64  `xorm:"pk"`
+		Nick string `xorm:"VARCHAR(255) NOT NULL DEFAULT 'x'"`
+		Note string `xorm:"TEXT NOT NULL DEFAULT 'y'"`
+	}
+	assert.NoError(t, testEngine.Table(tableName).Sync(new(SyncWarningMSSQLVarcharFamilyMismatch)))
+
+	nick, note := columnFromDBMetas(t, tableName, "nick"), columnFromDBMetas(t, tableName, "note")
+	assert.Equal(t, rawType, nick.SQLType.Name)
+	assert.Equal(t, rawType, note.SQLType.Name)
+	assert.EqualValues(t, 64, note.Length)
 }
 
 // TestSyncWarningMSSQLLegacyDatetimeMatchesTimeTime pins a genuinely

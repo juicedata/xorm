@@ -520,6 +520,26 @@ func (db *mssql) ModifyColumnSQL(tableName string, col *schemas.Column) string {
 	return fmt.Sprintf("ALTER TABLE %s ALTER COLUMN %s", db.quoter.Quote(tableName), s)
 }
 
+// ALTER COLUMN resets whatever it does not restate, so this keeps the database column's type name, collation and nullability.
+func (db *mssql) ModifyColumnLengthSQL(tableName string, expected, actual *schemas.Column) string {
+	if actual.SQLType.Name != schemas.Varchar && actual.SQLType.Name != schemas.NVarchar {
+		return db.ModifyColumnSQL(tableName, expected)
+	}
+	length, nullable := "MAX", "NOT NULL"
+	if expected.Length > 0 {
+		length = strconv.FormatInt(expected.Length, 10)
+	}
+	if actual.Nullable {
+		nullable = "NULL"
+	}
+	collate := ""
+	if actual.Collation != "" {
+		collate = " COLLATE " + actual.Collation
+	}
+	return fmt.Sprintf("ALTER TABLE %s ALTER COLUMN %s %s(%s)%s %s", db.quoter.Quote(tableName),
+		db.quoter.Quote(actual.Name), actual.SQLType.Name, length, collate, nullable)
+}
+
 func (db *mssql) IndexCheckSQL(tableName, idxName string) (string, []any) {
 	args := []any{idxName}
 	sql := "select name from sysindexes where id=object_id('" + tableName + "') and name=?"
