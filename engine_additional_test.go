@@ -5,6 +5,7 @@
 package xorm
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -68,6 +69,29 @@ func TestEngineQuote(t *testing.T) {
 		t.Fatalf("unexpected QuoteTo result: %s", buf.String())
 	}
 	engine.QuoteTo(nil, "user")
+}
+
+func TestEnginePingDoesNotLog(t *testing.T) {
+	engine, err := NewEngine("sqlite3", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer engine.Close()
+
+	var buf strings.Builder
+	logger := log.NewSimpleLogger(&buf)
+	logger.SetLevel(log.LOG_INFO)
+	engine.SetLogger(logger)
+	engine.ShowSQL(true)
+	if err := engine.Ping(); err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.PingContext(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if buf.Len() != 0 {
+		t.Fatalf("unexpected ping log: %s", buf.String())
+	}
 }
 
 func TestEngineShowSQLAndLogger(t *testing.T) {
