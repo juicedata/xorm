@@ -184,7 +184,9 @@ func (session *Session) nocacheGet(beanKind reflect.Kind, table *schemas.Table, 
 
 	columnsSchema := ParseColumnsSchema(fields, types, table)
 
+	queued := len(session.afterProcessors)
 	if err := session.scan(rows, table, beanKind, beans, columnsSchema, types, fields); err != nil {
+		session.truncateProcessors(queued)
 		return true, err
 	}
 	rows.Close()

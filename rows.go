@@ -129,7 +129,9 @@ func (rows *Rows) Scan(beans ...any) error {
 
 	columnsSchema := ParseColumnsSchema(fields, types, rows.session.statement.RefTable)
 
+	queued := len(rows.session.afterProcessors)
 	if err := rows.session.scan(rows.rows, rows.session.statement.RefTable, beanKind, beans, columnsSchema, types, fields); err != nil {
+		rows.session.truncateProcessors(queued)
 		return err
 	}
 

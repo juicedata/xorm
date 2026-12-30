@@ -308,9 +308,11 @@ func (session *Session) noCacheFind(table *schemas.Table, containerValue reflect
 
 		columnsSchema := ParseColumnsSchema(fields, types, tb)
 
+		queued := len(session.afterProcessors)
 		err = session.rows2Beans(rows, columnsSchema, fields, types, tb, newElemFunc, containerValueSetFunc, containerValue.Kind() == reflect.Map)
 		rows.Close()
 		if err != nil {
+			session.truncateProcessors(queued)
 			return err
 		}
 		return session.executeProcessors()

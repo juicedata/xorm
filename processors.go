@@ -78,6 +78,14 @@ func (session *Session) executeProcessors() error {
 	return nil
 }
 
+// truncateProcessors drops what a failed scan queued after the first n entries,
+// so that it cannot run in a later call on the same session.
+func (session *Session) truncateProcessors(n int) {
+	if len(session.afterProcessors) > n {
+		session.afterProcessors = session.afterProcessors[:n]
+	}
+}
+
 func cleanupProcessorsClosures(slices *[]func(any)) {
 	if len(*slices) > 0 {
 		*slices = make([]func(any), 0)
