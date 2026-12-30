@@ -108,6 +108,9 @@ func (statement *Statement) BuildUpdates(tableValue reflect.Value,
 				continue
 			}
 		}
+		// a non-nil pointer also sets requiredField below, but that does not
+		// force writing the zero primary key of a struct relation
+		forced := requiredField
 
 		// !evalphobia! set fieldValue as nil when column is nullable and zero-value
 		if b, ok := getFlagForColumn(nullableMap, col); ok {
@@ -229,7 +232,7 @@ func (statement *Statement) BuildUpdates(tableValue reflect.Value,
 						if len(table.PrimaryKeys) == 1 {
 							pkField := reflect.Indirect(fieldValue).FieldByName(table.PKColumns()[0].FieldName)
 							// fix non-int pk issues
-							if pkField.IsValid() && (!requiredField && !utils.IsZero(pkField.Interface())) {
+							if pkField.IsValid() && (forced || !utils.IsZero(pkField.Interface())) {
 								val = pkField.Interface()
 							} else {
 								continue
