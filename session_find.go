@@ -415,6 +415,10 @@ func (session *Session) cacheFind(t reflect.Type, sqlStr string, rowsSlicePtr an
 	ididxes := make(map[string]int)
 	var ides []schemas.PK
 	temps := make([]any, len(ids))
+	beanType := t
+	if t.Kind() != reflect.Ptr {
+		beanType = reflect.PtrTo(t)
+	}
 
 	for idx, id := range ids {
 		sid, err := id.ToString()
@@ -423,18 +427,10 @@ func (session *Session) cacheFind(t reflect.Type, sqlStr string, rowsSlicePtr an
 		}
 		bean := cacher.GetBean(tableName, sid)
 
-		// fix issue #894
-		isHit := func() bool {
-			if bean == nil {
-				return false
-			}
-			ckb := reflect.ValueOf(bean).Elem().Type()
-			if ckb == t {
-				return true
-			}
-			return t.Kind() == reflect.Ptr && t.Elem() == ckb
-		}
-		if !isHit() {
+		// Different models can share a table and thus a cache key (#894), and a
+		// custom cacher may return anything (#991). Only a non-nil pointer to the
+		// wanted struct is a hit, reload everything else from the database.
+		if reflect.TypeOf(bean) != beanType || reflect.ValueOf(bean).IsNil() {
 			ides = append(ides, id)
 			ididxes[sid] = idx
 		} else {
