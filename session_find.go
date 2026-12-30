@@ -156,9 +156,8 @@ func (session *Session) find(rowsSlicePtr any, condiBean ...any) error {
 		return err
 	}
 
-	if session.statement.ColumnMap.IsEmpty() && session.canCache() {
+	if session.canCache() {
 		if cacher := session.engine.GetCacher(session.statement.TableName()); cacher != nil &&
-			!session.statement.IsDistinct &&
 			!session.statement.GetUnscoped() {
 			err = session.cacheFind(sliceElementType, sqlStr, rowsSlicePtr, args...)
 			if err != ErrCacheFailed {

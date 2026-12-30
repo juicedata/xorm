@@ -107,7 +107,7 @@ func (session *Session) get(beans ...any) (bool, error) {
 
 	table := session.statement.RefTable
 
-	if session.statement.ColumnMap.IsEmpty() && session.canCache() && isStruct {
+	if isStruct && session.canCache() {
 		if cacher := session.engine.GetCacher(session.statement.TableName()); cacher != nil &&
 			!session.statement.GetUnscoped() {
 			has, err := session.cacheGet(beans[0], sqlStr, args...)
@@ -315,23 +315,14 @@ func (session *Session) cacheGet(bean any, sqlStr string, args ...any) (has bool
 		return false, ErrCacheFailed
 	}
 	if err != nil {
+		// Release the ID cursor before fetching the bean, even with a single connection.
 		res := make([]string, len(table.PrimaryKeys))
-		rows, err := session.NoCache().queryRows(newsql, args...)
+		err = session.NoCache().queryRow(newsql, args...).ScanSlice(&res)
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, ErrCacheFailed
+		}
 		if err != nil {
 			return false, err
-		}
-		defer rows.Close()
-
-		if rows.Next() {
-			err = rows.ScanSlice(&res)
-			if err != nil {
-				return true, err
-			}
-		} else {
-			if rows.Err() != nil {
-				return false, rows.Err()
-			}
-			return false, ErrCacheFailed
 		}
 
 		var pk schemas.PK = make([]any, len(table.PrimaryKeys))

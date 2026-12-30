@@ -356,6 +356,8 @@ func (session *Session) DB() *core.DB {
 	return session.db()
 }
 
+// canCache reports whether the statement may use the cache. The bean cache
+// holds whole beans, so projections (Cols, Omit, Select, Distinct) bypass it.
 func (session *Session) canCache() bool {
 	if session.statement.RefTable == nil ||
 		session.statement.NeedTableName() ||
@@ -363,7 +365,10 @@ func (session *Session) canCache() bool {
 		!session.statement.UseCache ||
 		session.statement.IsForUpdate ||
 		session.tx != nil ||
-		len(session.statement.SelectStr) > 0 {
+		len(session.statement.SelectStr) > 0 ||
+		!session.statement.ColumnMap.IsEmpty() ||
+		len(session.statement.OmitColumnMap) > 0 ||
+		session.statement.IsDistinct {
 		return false
 	}
 	return true
