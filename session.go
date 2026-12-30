@@ -334,6 +334,11 @@ func (session *Session) NoCache() *Session {
 }
 
 // Join join_operator should be one of INNER, LEFT OUTER, CROSS etc - this will be prepended to JOIN
+//
+// tablename may be a table name, a bean, a builder.Builder subquery (or a pointer
+// to one), or a slice of a table and its alias. A subquery is named after its own
+// table by default; pass []any{subquery, "alias"} to name it explicitly. The alias
+// must be a single identifier.
 func (session *Session) Join(joinOperator string, tablename, condition any, args ...any) *Session {
 	session.statement.Join(joinOperator, tablename, condition, args...)
 	return session

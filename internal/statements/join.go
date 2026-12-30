@@ -5,8 +5,10 @@
 package statements
 
 import (
+	"errors"
 	"fmt"
 	"strings"
+	"unicode"
 
 	"xorm.io/builder"
 	"xorm.io/xorm/dialects"
@@ -34,38 +36,90 @@ func (statement *Statement) writeJoins(w *builder.BytesWriter) error {
 	return nil
 }
 
+// builderJoinAlias validates an explicit subquery alias, which must be a single
+// identifier optionally wrapped in common or dialect quotes, and returns it quoted.
+func (statement *Statement) builderJoinAlias(alias any) (string, error) {
+	name, ok := alias.(string)
+	if !ok {
+		return "", fmt.Errorf("join subquery alias must be a string, got %T", alias)
+	}
+	for _, q := range []schemas.Quoter{schemas.CommonQuoter, statement.dialect.Quoter()} {
+		if !q.IsEmpty() && len(name) >= 2 && name[0] == q.Prefix && name[len(name)-1] == q.Suffix {
+			name = name[1 : len(name)-1]
+			break
+		}
+	}
+	// The quote policy may leave the alias unquoted, so only accept characters
+	// that are safe without quotes.
+	for i, r := range name {
+		if r == '_' || unicode.IsLetter(r) ||
+			i > 0 && (r == '$' || unicode.IsDigit(r) || unicode.IsMark(r)) {
+			continue
+		}
+		return "", fmt.Errorf("invalid join subquery alias: %q", alias)
+	}
+	if name == "" {
+		return "", fmt.Errorf("invalid join subquery alias: %q", alias)
+	}
+	return statement.quote(name), nil
+}
+
+// writeJoinBuilder writes a builder subquery followed by its quoted alias. An
+// empty alias defaults to the table name of the subquery.
+func (statement *Statement) writeJoinBuilder(buf *builder.BytesWriter, sub *builder.Builder, alias string) error {
+	if sub == nil {
+		return errors.New("join subquery builder is nil")
+	}
+	if alias == "" {
+		fields := strings.Split(sub.TableName(), ".")
+		aliasName := statement.dialect.Quoter().Trim(fields[len(fields)-1])
+		alias = statement.quote(schemas.CommonQuoter.Trim(aliasName))
+	}
+
+	if _, err := fmt.Fprint(buf, " ("); err != nil {
+		return err
+	}
+	if err := sub.WriteTo(statement.QuoteReplacer(buf)); err != nil {
+		return err
+	}
+	_, err := fmt.Fprintf(buf, ") %s", alias)
+	return err
+}
+
 func (statement *Statement) writeJoinTable(buf *builder.BytesWriter, join join) error {
+	// []any{subquery, "alias"} names a builder subquery explicitly
+	if table, ok := join.table.([]any); ok && len(table) > 0 {
+		var sub *builder.Builder
+		isBuilder := true
+		switch tp := table[0].(type) {
+		case nil:
+			return errors.New("join table is nil")
+		case builder.Builder:
+			sub = &tp
+		case *builder.Builder:
+			sub = tp
+		default:
+			isBuilder = false
+		}
+		if isBuilder {
+			if len(table) != 2 {
+				return fmt.Errorf("join subquery needs a builder and an alias, got %d elements", len(table))
+			}
+			alias, err := statement.builderJoinAlias(table[1])
+			if err != nil {
+				return err
+			}
+			return statement.writeJoinBuilder(buf, sub, alias)
+		}
+	}
+
 	switch tp := join.table.(type) {
+	case nil:
+		return errors.New("join table is nil")
 	case builder.Builder:
-		if _, err := fmt.Fprintf(buf, " ("); err != nil {
-			return err
-		}
-		if err := tp.WriteTo(statement.QuoteReplacer(buf)); err != nil {
-			return err
-		}
-
-		fields := strings.Split(tp.TableName(), ".")
-		aliasName := statement.dialect.Quoter().Trim(fields[len(fields)-1])
-		aliasName = schemas.CommonQuoter.Trim(aliasName)
-
-		if _, err := fmt.Fprintf(buf, ") %s", statement.quote(aliasName)); err != nil {
-			return err
-		}
+		return statement.writeJoinBuilder(buf, &tp, "")
 	case *builder.Builder:
-		if _, err := fmt.Fprintf(buf, " ("); err != nil {
-			return err
-		}
-		if err := tp.WriteTo(statement.QuoteReplacer(buf)); err != nil {
-			return err
-		}
-
-		fields := strings.Split(tp.TableName(), ".")
-		aliasName := statement.dialect.Quoter().Trim(fields[len(fields)-1])
-		aliasName = schemas.CommonQuoter.Trim(aliasName)
-
-		if _, err := fmt.Fprintf(buf, ") %s", statement.quote(aliasName)); err != nil {
-			return err
-		}
+		return statement.writeJoinBuilder(buf, tp, "")
 	default:
 		tbName := dialects.FullTableName(statement.dialect, statement.tagParser.GetTableMapper(), join.table, true)
 		if !utils.IsSubQuery(tbName) {
